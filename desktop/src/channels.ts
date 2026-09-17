@@ -23,6 +23,13 @@ export const CHANNELS = {
   // app
   pickFolder: 'rowan:app:pickFolder',
   openInOS: 'rowan:app:openInOS',
+  // ssh connections — desktop only, deliberately NOT part of DataOp, which is
+  // shared with the HTTP transport the browser build uses.
+  sshList: 'rowan:ssh:list',
+  sshCreate: 'rowan:ssh:create',
+  sshUpdate: 'rowan:ssh:update',
+  sshDelete: 'rowan:ssh:delete',
+  sshConnect: 'rowan:ssh:connect',
 } as const;
 
 /** Every data operation the renderer may invoke. A closed set, by design. */

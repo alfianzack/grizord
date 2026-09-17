@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, protocol, net } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, safeStorage } from 'electron';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -11,6 +11,14 @@ import { PtyManager } from './pty-manager.js';
 import { CHANNELS, type DataOp } from './channels.js';
 import { statusFor } from './status.js';
 import { actionFor } from './shortcuts.js';
+import { electronSecrets } from './secrets.ts';
+import {
+  ensureConnectionTable, listConnections, createConnection,
+  updateConnection, deleteConnection,
+} from './db/connections.ts';
+import { connectSsh } from './ssh.ts';
+import { connectConnection } from './ssh-service.ts';
+import type { ConnectionInput } from '@rowan/shared';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 
@@ -187,6 +195,45 @@ function registerIpc() {
   });
   ipcMain.handle(CHANNELS.openInOS, async (_e, cwd: string) => {
     if (existsSync(cwd)) await shell.openPath(cwd);
+  });
+
+  // ---- ssh connections -----------------------------------------------------
+  if (!backend) throw new Error('backend not ready');
+  const db = backend.db;
+  const secrets = electronSecrets(safeStorage);
+  ensureConnectionTable(db);
+
+  ipcMain.handle(CHANNELS.sshList, () => listConnections(db));
+  ipcMain.handle(CHANNELS.sshCreate, (_e, input: ConnectionInput) =>
+    createConnection(db, secrets, input));
+  ipcMain.handle(CHANNELS.sshUpdate, (_e, id: string, input: ConnectionInput) =>
+    updateConnection(db, secrets, id, input));
+  ipcMain.handle(CHANNELS.sshDelete, (_e, id: string) => { deleteConnection(db, id); });
+
+  ipcMain.handle(CHANNELS.sshConnect, async (_e, id: string, password?: string) => {
+    if (!ptys) throw new Error('terminals are not available');
+    return connectConnection({
+      db,
+      secrets,
+      ptys,
+      connect: connectSsh,
+      // A fingerprint seen for the first time is shown to the operator, in
+      // main, where it cannot be faked by renderer code.
+      trustHostKey: async (fp, host) => {
+        const { response } = await dialog.showMessageBox({
+          type: 'question',
+          buttons: ['Connect', 'Cancel'],
+          defaultId: 1,
+          cancelId: 1,
+          title: 'Unknown host',
+          message: `First connection to ${host}`,
+          detail:
+            `Host key fingerprint:\n${fp}\n\n`
+            + 'Connect only if this matches the fingerprint your server shows.',
+        });
+        return response === 0;
+      },
+    }, id, password);
   });
 }
 

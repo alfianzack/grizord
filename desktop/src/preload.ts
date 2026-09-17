@@ -93,6 +93,22 @@ const api = {
     pickFolder: (): Promise<string | null> => ipcRenderer.invoke(CHANNELS.pickFolder),
     openInOS: (cwd: string): Promise<void> => ipcRenderer.invoke(CHANNELS.openInOS, cwd),
   },
+
+  ssh: {
+    list: (): Promise<unknown[]> => ipcRenderer.invoke(CHANNELS.sshList),
+    create: (input: unknown): Promise<unknown> =>
+      ipcRenderer.invoke(CHANNELS.sshCreate, input),
+    update: (id: string, input: unknown): Promise<unknown> =>
+      ipcRenderer.invoke(CHANNELS.sshUpdate, id, input),
+    remove: (id: string): Promise<void> => ipcRenderer.invoke(CHANNELS.sshDelete, id),
+    /**
+     * The id names the connection; main holds the host and the secret. The
+     * optional password is one the operator just typed for a connection that has
+     * none saved — it is used once and never stored.
+     */
+    connect: (id: string, password?: string): Promise<{ terminalId: string; label: string }> =>
+      ipcRenderer.invoke(CHANNELS.sshConnect, id, password),
+  },
 };
 
 contextBridge.exposeInMainWorld('rowan', api);

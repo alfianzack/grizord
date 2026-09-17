@@ -6,6 +6,8 @@
  * shells. Every caller must handle `null`.
  */
 
+import type { Connection, ConnectionInput } from '@rowan/shared';
+
 export interface RowanBridge {
   pty: {
     create(sessionId: string): Promise<void>;
@@ -16,6 +18,7 @@ export interface RowanBridge {
     markSessionEnded(sessionId: string): Promise<void>;
     list(): Promise<Array<{
       sessionId: string; state: string; cwd: string; isTerminal: boolean;
+      label: string; kind: 'local' | 'ssh';
     }>>;
     /** Main resolves the folder — dialog when asked, home directory otherwise. */
     createTerminal(promptForCwd: boolean): Promise<{ terminalId: string; cwd: string } | null>;
@@ -34,6 +37,14 @@ export interface RowanBridge {
     onShortcut(cb: (action: 'new-terminal' | 'new-tab') => void): () => void;
     pickFolder(): Promise<string | null>;
     openInOS(cwd: string): Promise<void>;
+  };
+  /** Present only in the desktop app; the browser build has no SSH. */
+  ssh?: {
+    list(): Promise<Connection[]>;
+    create(input: ConnectionInput): Promise<Connection>;
+    update(id: string, input: ConnectionInput): Promise<Connection>;
+    remove(id: string): Promise<void>;
+    connect(id: string, password?: string): Promise<{ terminalId: string; label: string }>;
   };
 }
 

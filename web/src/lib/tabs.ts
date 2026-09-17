@@ -18,6 +18,12 @@ export interface Tab {
   title: string;
   /** Terminals tabs only; always present so the shape is uniform. */
   terminalIds: string[];
+  /**
+   * Whether opening a terminal here asks for a folder. Only the first tab does:
+   * that is the one you point at a project. Later tabs are for connections and
+   * odd jobs, and open straight into your home directory.
+   */
+  promptForCwd: boolean;
 }
 
 export interface TabState {
@@ -27,26 +33,36 @@ export interface TabState {
 
 export const TABS_KEY = 'rowan.tabs.v1';
 
+const FIRST_TITLE = 'Agent';
 const DEFAULT_TITLE: Record<TabKind, string> = {
-  terminals: 'Terminals',
+  terminals: 'Connection',
   agents: 'Agents',
 };
+
+/** Keeps added tabs distinguishable without forcing a rename. */
+function uniqueTitle(tabs: Tab[], base: string): string {
+  if (!tabs.some((t) => t.title === base)) return base;
+  for (let n = 2; ; n++) {
+    const candidate = `${base} ${n}`;
+    if (!tabs.some((t) => t.title === candidate)) return candidate;
+  }
+}
 
 function makeId(): string {
   return `tab-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
 }
 
-function makeTab(kind: TabKind): Tab {
-  return { id: makeId(), kind, title: DEFAULT_TITLE[kind], terminalIds: [] };
+function makeTab(kind: TabKind, title: string, promptForCwd: boolean): Tab {
+  return { id: makeId(), kind, title, terminalIds: [], promptForCwd };
 }
 
 export function initialState(): TabState {
-  const first = makeTab('terminals');
+  const first = makeTab('terminals', FIRST_TITLE, true);
   return { tabs: [first], activeId: first.id };
 }
 
 export function addTab(state: TabState, kind: TabKind): TabState {
-  const tab = makeTab(kind);
+  const tab = makeTab(kind, uniqueTitle(state.tabs, DEFAULT_TITLE[kind]), false);
   return { tabs: [...state.tabs, tab], activeId: tab.id };
 }
 
@@ -124,7 +140,7 @@ export function reconcileTerminals(state: TabState, liveIds: string[]): TabState
 
   const homeIndex = tabs.findIndex((t) => t.kind === 'terminals');
   if (homeIndex === -1) {
-    const home = { ...makeTab('terminals'), terminalIds: orphans };
+    const home = { ...makeTab('terminals', uniqueTitle(tabs, DEFAULT_TITLE.terminals), false), terminalIds: orphans };
     return { tabs: [...tabs, home], activeId: state.activeId };
   }
 
@@ -145,7 +161,8 @@ function isTabState(v: unknown): v is TabState {
   return s.tabs.every((t) =>
     t && typeof t.id === 'string' && typeof t.title === 'string'
     && (t.kind === 'terminals' || t.kind === 'agents')
-    && Array.isArray(t.terminalIds));
+    && Array.isArray(t.terminalIds)
+    && typeof t.promptForCwd === 'boolean');
 }
 
 export function loadTabs(): TabState {

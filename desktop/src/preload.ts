@@ -31,12 +31,12 @@ const api = {
     }>> => ipcRenderer.invoke(CHANNELS.ptyList),
 
     /**
-     * Takes no arguments on purpose. Main opens the native folder dialog and
-     * resolves the path itself, so the renderer still never names a directory.
-     * Resolves null if the operator cancels.
+     * Takes a flag, never a path. Main resolves the directory itself — the
+     * folder dialog when asked, otherwise the home directory — so the renderer
+     * still cannot name one. Resolves null if the operator cancels the dialog.
      */
-    createTerminal: (): Promise<{ terminalId: string; cwd: string } | null> =>
-      ipcRenderer.invoke(CHANNELS.ptyCreateTerminal),
+    createTerminal: (promptForCwd: boolean): Promise<{ terminalId: string; cwd: string } | null> =>
+      ipcRenderer.invoke(CHANNELS.ptyCreateTerminal, promptForCwd),
 
     subscribe(
       sessionId: string,

@@ -47,10 +47,10 @@ export default function HomePage() {
     }
   }, [summaries, desktop]);
 
-  const openTerminal = useCallback(async () => {
+  const openTerminal = useCallback(async (promptForCwd: boolean) => {
     setError(null);
     try {
-      const made = await getBridge()?.pty.createTerminal();
+      const made = await getBridge()?.pty.createTerminal(promptForCwd);
       if (!made) return;
       setCwdById((m) => ({ ...m, [made.terminalId]: made.cwd }));
       setState((prev) => {
@@ -74,7 +74,13 @@ export default function HomePage() {
     const bridge = getBridge();
     if (!bridge) return;
     return bridge.app.onShortcut((action) => {
-      if (action === 'new-terminal') void openTerminal();
+      if (action === 'new-terminal') {
+        setState((prev) => {
+          const tab = prev.tabs.find((t) => t.id === prev.activeId);
+          void openTerminal(tab?.kind === 'terminals' ? tab.promptForCwd : false);
+          return prev;
+        });
+      }
       if (action === 'new-tab') setState((prev) => addTab(prev, 'terminals'));
     });
   }, [openTerminal]);
@@ -116,7 +122,7 @@ export default function HomePage() {
         {active?.kind === 'terminals' && desktop && (
           <button
             type="button"
-            onClick={() => void openTerminal()}
+            onClick={() => void openTerminal(active?.promptForCwd ?? false)}
             className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-black"
           >
             + New terminal
@@ -137,7 +143,7 @@ export default function HomePage() {
           terminalIds={active?.terminalIds ?? []}
           cwdById={cwdById}
           desktop={desktop}
-          onOpen={() => void openTerminal()}
+          onOpen={() => void openTerminal(active?.promptForCwd ?? false)}
           onClose={closeTerminal}
         />
       )}

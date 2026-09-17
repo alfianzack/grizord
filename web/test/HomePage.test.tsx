@@ -131,21 +131,20 @@ describe('HomePage', () => {
     render(<HomePage />);
     await waitFor(() => expect(shortcutHandlers.length).toBeGreaterThan(0));
 
-    const before = screen.getAllByRole('button', { name: /^Terminals/ }).length;
+    expect(screen.queryByRole('button', { name: /^Connection/ })).not.toBeInTheDocument();
     shortcutHandlers[0]('new-tab');
     await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: /^Terminals/ }).length).toBe(before + 1);
+      expect(screen.getByRole('button', { name: /^Connection/ })).toBeInTheDocument();
     });
   });
 
   it('adds a tab when + is clicked, with no menu to get clipped', async () => {
     render(<HomePage />);
-    const before = (await screen.findAllByRole('button', { name: /^Terminals/ })).length;
-
+    await screen.findByRole('button', { name: /^Agent/ });
     await userEvent.click(screen.getByRole('button', { name: /new tab/i }));
 
     await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: /^Terminals/ }).length).toBe(before + 1);
+      expect(screen.getByRole('button', { name: /^Connection/ })).toBeInTheDocument();
     });
   });
 
@@ -169,7 +168,7 @@ describe('HomePage', () => {
     });
 
     // Back to the first tab: both are still there.
-    await userEvent.click(screen.getAllByRole('button', { name: /^Terminals/ })[0]);
+    await userEvent.click(screen.getByRole('button', { name: /^Agent/ }));
     await waitFor(() => {
       expect(screen.getByText('one')).toBeInTheDocument();
       expect(screen.getByText('two')).toBeInTheDocument();

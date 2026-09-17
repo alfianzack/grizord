@@ -223,3 +223,38 @@ describe('persistence', () => {
     Storage.prototype.setItem = original;
   });
 });
+
+describe('naming and the folder prompt', () => {
+  it('names the first tab Agent and makes it the one that picks a folder', () => {
+    const s = initialState();
+    expect(s.tabs[0].title).toBe('Agent');
+    expect(s.tabs[0].promptForCwd).toBe(true);
+  });
+
+  it('names added terminals tabs Connection, and they open without prompting', () => {
+    const s = addTab(initialState(), 'terminals');
+    expect(s.tabs[1].title).toBe('Connection');
+    expect(s.tabs[1].promptForCwd).toBe(false);
+  });
+
+  it('numbers further Connection tabs rather than repeating the name', () => {
+    let s = addTab(initialState(), 'terminals');
+    s = addTab(s, 'terminals');
+    expect(s.tabs.map((t) => t.title)).toEqual(['Agent', 'Connection', 'Connection 2']);
+  });
+
+  it('keeps the flag through a persistence round-trip', () => {
+    const s = addTab(initialState(), 'terminals');
+    saveTabs(s);
+    const loaded = loadTabs();
+    expect(loaded.tabs.map((t) => t.promptForCwd)).toEqual([true, false]);
+  });
+
+  it('rejects stored tabs missing the flag rather than trusting a stale shape', () => {
+    localStorage.setItem(TABS_KEY, JSON.stringify({
+      activeId: 'x',
+      tabs: [{ id: 'x', kind: 'terminals', title: 'Old', terminalIds: [] }],
+    }));
+    expect(loadTabs().tabs[0].title).toBe('Agent');
+  });
+});

@@ -24,5 +24,17 @@ if (!existsSync(src)) {
   console.error(`missing ${src} — see README, Native modules.`);
   process.exit(1);
 }
-copyFileSync(src, dest);
+try {
+  copyFileSync(src, dest);
+} catch (err) {
+  // Windows locks a loaded .node file, so a running desktop app blocks the swap.
+  // Saying so beats an EBUSY stack trace.
+  if (err && typeof err === 'object' && err.code === 'EBUSY') {
+    console.error(
+      'better-sqlite3 is locked by a running process. Close the Rowan desktop app and retry.',
+    );
+    process.exit(1);
+  }
+  throw err;
+}
 console.log(`better-sqlite3 -> ${target} ABI`);

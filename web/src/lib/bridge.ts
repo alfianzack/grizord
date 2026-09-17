@@ -17,8 +17,8 @@ export interface RowanBridge {
     list(): Promise<Array<{
       sessionId: string; state: string; cwd: string; isTerminal: boolean;
     }>>;
-    /** Main picks the folder; resolves null if the operator cancels. */
-    createTerminal(): Promise<{ terminalId: string; cwd: string } | null>;
+    /** Main resolves the folder — dialog when asked, home directory otherwise. */
+    createTerminal(promptForCwd: boolean): Promise<{ terminalId: string; cwd: string } | null>;
     subscribe(
       sessionId: string,
       onData: (chunk: string) => void,

@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, shell, protocol, net } from 'elect
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 import * as nodePty from 'node-pty';
@@ -148,16 +149,23 @@ function registerIpc() {
   ipcMain.handle(CHANNELS.ptyEnded, (_e, id: string) => { ptys?.markSessionEnded(id); });
   ipcMain.handle(CHANNELS.ptyList, () => ptys?.list() ?? []);
 
-  // No arguments from the renderer: main asks the OS for the directory, so the
-  // renderer cannot name a path even if it wanted to.
-  ipcMain.handle(CHANNELS.ptyCreateTerminal, async () => {
+  /**
+   * The renderer passes a flag, never a path: main still decides the directory,
+   * either from the folder dialog or from the home directory. Only the first tab
+   * asks — later tabs are for connections and odd jobs, where being prompted
+   * every time is friction with no payoff.
+   */
+  ipcMain.handle(CHANNELS.ptyCreateTerminal, async (_e, promptForCwd: boolean) => {
     if (!ptys) throw new Error('not ready');
-    const picked = await dialog.showOpenDialog({
-      title: 'Open a terminal in…',
-      properties: ['openDirectory'],
-    });
-    if (picked.canceled || !picked.filePaths[0]) return null;
-    const cwd = picked.filePaths[0];
+    let cwd = homedir();
+    if (promptForCwd) {
+      const picked = await dialog.showOpenDialog({
+        title: 'Open a terminal in…',
+        properties: ['openDirectory'],
+      });
+      if (picked.canceled || !picked.filePaths[0]) return null;
+      cwd = picked.filePaths[0];
+    }
     const terminalId = `term:${randomUUID()}`;
     ptys.createTerminal(terminalId, cwd);
     return { terminalId, cwd };

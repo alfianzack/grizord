@@ -1,0 +1,20 @@
+{
+  "name": "@rowan/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "main": "src/main.cjs",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@rowan/shared": "*",
+    "node-pty": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "electron": "^33.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  }
+}

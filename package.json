@@ -2,7 +2,12 @@
   "name": "rowan",
   "private": true,
   "type": "module",
-  "workspaces": ["shared", "server", "web"],
+  "workspaces": [
+    "shared",
+    "server",
+    "web",
+    "desktop"
+  ],
   "scripts": {
     "dev": "npm run dev --workspace server & npm run dev --workspace web",
     "dev:server": "npm run dev --workspace server",

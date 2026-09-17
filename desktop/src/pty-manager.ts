@@ -1,0 +1,209 @@
+/**
+ * Owns every pseudo-terminal. Lives in the Electron main process only — the
+ * renderer never gets a handle to one, it only sends bytes over IPC.
+ *
+ * The spawn function is injected so the whole manager is testable against a fake
+ * PTY with no real processes, the same seam the backend uses for the Agent SDK.
+ */
+
+export interface PtyLike {
+  onData(cb: (data: string) => void): void;
+  onExit(cb: (e: { exitCode: number }) => void): void;
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  kill(): void;
+}
+
+export interface SpawnArgs {
+  shell: string;
+  cwd: string;
+  cols: number;
+  rows: number;
+}
+
+export type SpawnFn = (args: SpawnArgs) => PtyLike;
+
+export interface ShellInfo {
+  sessionId: string;
+  state: 'live' | 'exited';
+  sessionEnded: boolean;
+  cwd: string;
+}
+
+export interface PtyManagerDeps {
+  spawn: SpawnFn;
+  /** Resolves a session's working directory from the database. Null if unknown. */
+  resolveCwd: (sessionId: string) => string | null;
+  shell: string;
+  maxShells?: number;
+  scrollbackBytes?: number;
+}
+
+interface LiveShell {
+  sessionId: string;
+  pty: PtyLike;
+  cwd: string;
+  state: 'live' | 'exited';
+  sessionEnded: boolean;
+  createdAt: number;
+  scrollback: string;
+  dataSubs: Set<(d: string) => void>;
+  exitSubs: Set<(code: number) => void>;
+}
+
+const DEFAULT_MAX_SHELLS = 12;
+const DEFAULT_SCROLLBACK = 200_000;
+
+export class PtyManager {
+  #shells = new Map<string, LiveShell>();
+  #deps: PtyManagerDeps;
+  #maxShells: number;
+  #scrollbackBytes: number;
+
+  constructor(deps: PtyManagerDeps) {
+    this.#deps = deps;
+    this.#maxShells = deps.maxShells ?? DEFAULT_MAX_SHELLS;
+    this.#scrollbackBytes = deps.scrollbackBytes ?? DEFAULT_SCROLLBACK;
+  }
+
+  /**
+   * The renderer names a SESSION, never a directory or a program — main resolves
+   * the cwd itself. A contract that accepted {command, cwd} would turn any
+   * renderer bug into arbitrary process spawning.
+   */
+  create(sessionId: string): void {
+    if (this.#shells.has(sessionId)) return;
+
+    const cwd = this.#deps.resolveCwd(sessionId);
+    if (!cwd) {
+      throw new Error(`unknown session or no working directory: ${sessionId}`);
+    }
+
+    this.#makeRoom();
+    this.#spawnInto(sessionId, cwd);
+  }
+
+  /** Respawn a shell the operator exited, in the same directory. */
+  restart(sessionId: string): void {
+    const existing = this.#shells.get(sessionId);
+    if (!existing) {
+      this.create(sessionId);
+      return;
+    }
+    if (existing.state === 'live') return;
+    const { cwd, sessionEnded } = existing;
+    this.#shells.delete(sessionId);
+    this.#spawnInto(sessionId, cwd);
+    const fresh = this.#shells.get(sessionId);
+    if (fresh) fresh.sessionEnded = sessionEnded;
+  }
+
+  write(sessionId: string, data: string): void {
+    const s = this.#shells.get(sessionId);
+    // Unknown or dead shells are ignored: an IPC call racing a shell's exit is
+    // normal, and throwing here would surface as an unhandled rejection.
+    if (!s || s.state !== 'live') return;
+    s.pty.write(data);
+  }
+
+  resize(sessionId: string, cols: number, rows: number): void {
+    const s = this.#shells.get(sessionId);
+    if (!s || s.state !== 'live') return;
+    s.pty.resize(cols, rows);
+  }
+
+  /** Replays the scrollback immediately, then streams. Returns an unsubscribe. */
+  onData(sessionId: string, cb: (data: string) => void): () => void {
+    const s = this.#shells.get(sessionId);
+    if (!s) return () => {};
+    if (s.scrollback) cb(s.scrollback);
+    s.dataSubs.add(cb);
+    return () => { s.dataSubs.delete(cb); };
+  }
+
+  onExit(sessionId: string, cb: (code: number) => void): () => void {
+    const s = this.#shells.get(sessionId);
+    if (!s) return () => {};
+    s.exitSubs.add(cb);
+    return () => { s.exitSubs.delete(cb); };
+  }
+
+  /** The session finished; the shell deliberately stays so the work can be inspected. */
+  markSessionEnded(sessionId: string): void {
+    const s = this.#shells.get(sessionId);
+    if (s) s.sessionEnded = true;
+  }
+
+  /** The operator closed the tile. This is the only path that kills a live shell. */
+  kill(sessionId: string): void {
+    const s = this.#shells.get(sessionId);
+    if (!s) return;
+    try { s.pty.kill(); } catch { /* already gone */ }
+    this.#shells.delete(sessionId);
+  }
+
+  list(): ShellInfo[] {
+    return [...this.#shells.values()].map((s) => ({
+      sessionId: s.sessionId,
+      state: s.state,
+      sessionEnded: s.sessionEnded,
+      cwd: s.cwd,
+    }));
+  }
+
+  disposeAll(): void {
+    for (const id of [...this.#shells.keys()]) this.kill(id);
+  }
+
+  #spawnInto(sessionId: string, cwd: string): void {
+    const pty = this.#deps.spawn({ shell: this.#deps.shell, cwd, cols: 80, rows: 24 });
+
+    const shell: LiveShell = {
+      sessionId, pty, cwd,
+      state: 'live',
+      sessionEnded: false,
+      createdAt: Date.now(),
+      scrollback: '',
+      dataSubs: new Set(),
+      exitSubs: new Set(),
+    };
+    this.#shells.set(sessionId, shell);
+
+    pty.onData((d) => {
+      // Bounded ring: a tile remounts on navigation, on resize, and twice under
+      // React StrictMode. Without replayable history every remount looks dead.
+      shell.scrollback = (shell.scrollback + d).slice(-this.#scrollbackBytes);
+      for (const cb of shell.dataSubs) {
+        try { cb(d); } catch { /* a bad subscriber must not break the shell */ }
+      }
+    });
+
+    pty.onExit(({ exitCode }) => {
+      shell.state = 'exited';
+      for (const cb of shell.exitSubs) {
+        try { cb(exitCode); } catch { /* as above */ }
+      }
+    });
+  }
+
+  /**
+   * Shells outlive their sessions, so nothing closes them on its own. At the cap,
+   * reap ended-session shells oldest-first; never kill one whose session is still
+   * running — refuse instead, so the operator sees a limit rather than losing a
+   * shell they were using.
+   */
+  #makeRoom(): void {
+    if (this.#shells.size < this.#maxShells) return;
+
+    const reapable = [...this.#shells.values()]
+      .filter((s) => s.sessionEnded || s.state === 'exited')
+      .sort((a, b) => a.createdAt - b.createdAt);
+
+    if (!reapable.length) {
+      throw new Error(
+        `too many shells open (${this.#shells.size}); close a tile before starting another`,
+      );
+    }
+    this.kill(reapable[0].sessionId);
+  }
+}

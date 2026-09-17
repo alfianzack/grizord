@@ -34,6 +34,28 @@ function park(i: number, toolName: string, input: Record<string, unknown>) {
   return fn(toolName, input, { signal: new AbortController().signal });
 }
 
+/**
+ * Reads whole SSE frames off /api/stream. The snapshot is enqueued one frame
+ * per summary, so read until `want` frames have arrived, then cancel — the
+ * stream itself stays open forever by design.
+ */
+async function streamSnapshot(want: number): Promise<SessionSummary[]> {
+  const res = await app.request('/api/stream');
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  const frames: SessionSummary[] = [];
+  while (frames.length < want) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    for (const chunk of decoder.decode(value).split('\n\n')) {
+      const line = chunk.trim();
+      if (line.startsWith('data: ')) frames.push(JSON.parse(line.slice(6)) as SessionSummary);
+    }
+  }
+  await reader.cancel();
+  return frames;
+}
+
 describe('pendingRequest on session summaries', () => {
   it('is null for a session with nothing parked', async () => {
     sup.start({ agentId, prompt: 'go' });
@@ -93,6 +115,33 @@ describe('pendingRequest on session summaries', () => {
     await tick();
     const after = (await (await app.request('/api/sessions')).json()) as SessionSummary[];
     expect(after[0].pendingRequest).toBeNull();
+  });
+
+  it('carries the parked request in the very first /api/stream frame', async () => {
+    // The dashboard sources everything from the stream, so a session already
+    // parked when the page loads must arrive with its pendingRequest attached
+    // or its card renders with no approve/deny buttons and never self-heals.
+    sup.start({ agentId, prompt: 'go' });
+    await tick();
+    void park(0, 'Bash', { command: 'rm -rf build/' });
+    await tick();
+
+    const [first] = await streamSnapshot(1);
+    expect(first.state).toBe('awaiting_permission');
+    expect(first.pendingRequest).toMatchObject({
+      kind: 'permission', toolName: 'Bash', input: { command: 'rm -rf build/' },
+    });
+  });
+
+  it('serves the same enriched summaries on /api/stream as on /api/sessions', async () => {
+    sup.start({ agentId, prompt: 'go' });
+    await tick();
+    void park(0, 'Bash', { command: 'ls' });
+    await tick();
+
+    const viaList = (await (await app.request('/api/sessions')).json()) as SessionSummary[];
+    const viaStream = await streamSnapshot(viaList.length);
+    expect(viaStream).toEqual(viaList);
   });
 
   it('serves CORS headers so the Next dev server can read the API', async () => {

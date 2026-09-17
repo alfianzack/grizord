@@ -22,6 +22,6 @@ export function createApp(deps: {
   }));
   app.route('/api/agents', agentRoutes(deps.db));
   app.route('/api/sessions', sessionRoutes(deps.db, deps.supervisor));
-  app.route('/api', streamRoutes(deps.db, deps.bus));
+  app.route('/api', streamRoutes(deps.db, deps.bus, deps.supervisor));
   return app;
 }

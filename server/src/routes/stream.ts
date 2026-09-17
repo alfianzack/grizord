@@ -2,8 +2,10 @@ import { Hono } from 'hono';
 import type { Database } from 'better-sqlite3';
 import type { RowanEvent, SessionSummary } from '@rowan/shared';
 import { listEvents } from '../db/events.ts';
-import { listSessionSummaries, getSession } from '../db/sessions.ts';
+import { getSession } from '../db/sessions.ts';
+import { summariesWithPending } from '../summaries.ts';
 import type { Bus } from '../bus.ts';
+import type { Supervisor } from '../supervisor.ts';
 
 const SSE_HEADERS = {
   'content-type': 'text/event-stream',
@@ -16,7 +18,7 @@ function frame(id: number | null, data: unknown): string {
   return `${idLine}data: ${JSON.stringify(data)}\n\n`;
 }
 
-export function streamRoutes(db: Database, bus: Bus): Hono {
+export function streamRoutes(db: Database, bus: Bus, supervisor: Supervisor): Hono {
   const app = new Hono();
 
   app.get('/stream', (c) => {
@@ -27,7 +29,10 @@ export function streamRoutes(db: Database, bus: Bus): Hono {
     let off: (() => void) | null = null;
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
-        for (const s of listSessionSummaries(db)) {
+        // The snapshot must be enriched exactly like GET /api/sessions:
+        // the dashboard renders approve/deny straight off this frame, and a
+        // reconnect replaces every card with what this loop emits.
+        for (const s of summariesWithPending(db, supervisor)) {
           controller.enqueue(encoder.encode(frame(null, s)));
         }
         off = bus.onSummary((s: SessionSummary) => {

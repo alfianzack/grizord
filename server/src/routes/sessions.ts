@@ -1,8 +1,9 @@
 import { Hono } from 'hono';
 import type { Database } from 'better-sqlite3';
 import type { LiveSession } from '../live-session.ts';
-import { getSession, listSessionSummaries } from '../db/sessions.ts';
+import { getSession } from '../db/sessions.ts';
 import { listEvents } from '../db/events.ts';
+import { summariesWithPending } from '../summaries.ts';
 import type { Supervisor, StartInput } from '../supervisor.ts';
 
 type Found = { live: LiveSession } | { error: string; status: 404 | 409 };
@@ -23,14 +24,7 @@ export function sessionRoutes(db: Database, supervisor: Supervisor): Hono {
       : { error: 'not found', status: 404 };
   }
 
-  app.get('/', (c) =>
-    c.json(
-      listSessionSummaries(db).map((s) => ({
-        ...s,
-        pendingRequest: supervisor.pendingRequestOf(s.id),
-      })),
-    ),
-  );
+  app.get('/', (c) => c.json(summariesWithPending(db, supervisor)));
 
   app.post('/', async (c) => {
     const body = (await c.req.json()) as StartInput;

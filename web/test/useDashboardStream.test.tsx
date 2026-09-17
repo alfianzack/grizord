@@ -1,7 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
-import { useDashboardStream } from '@/lib/useDashboardStream';
 import type { SessionSummary } from '@rowan/shared';
+
+const { listSessions } = vi.hoisted(() => ({ listSessions: vi.fn() }));
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return { ...actual, api: { ...actual.api, listSessions } };
+});
+
+import { useDashboardStream } from '@/lib/useDashboardStream';
 
 class FakeEventSource {
   static last: FakeEventSource | null = null;
@@ -22,7 +30,11 @@ function summary(over: Partial<SessionSummary>): SessionSummary {
   };
 }
 
-beforeEach(() => { vi.stubGlobal('EventSource', FakeEventSource); });
+beforeEach(() => {
+  vi.stubGlobal('EventSource', FakeEventSource);
+  listSessions.mockReset();
+  listSessions.mockResolvedValue([]);
+});
 afterEach(() => { vi.unstubAllGlobals(); FakeEventSource.last = null; });
 
 describe('useDashboardStream', () => {
@@ -45,6 +57,29 @@ describe('useDashboardStream', () => {
       expect(result.current.summaries).toHaveLength(1);
       expect(result.current.summaries[0].turns).toBe(5);
     });
+  });
+
+  it('seeds from the enriched sessions list so a parked session has its buttons on load', async () => {
+    const pendingRequest: SessionSummary['pendingRequest'] = {
+      requestId: 'req-1', kind: 'permission', toolName: 'Bash',
+      input: { command: 'ls' }, questions: null, since: 0,
+    };
+    listSessions.mockResolvedValue([
+      summary({ id: 'parked', state: 'awaiting_permission', pendingRequest }),
+    ]);
+    const { result } = renderHook(() => useDashboardStream());
+    await waitFor(() => {
+      expect(result.current.summaries[0]?.pendingRequest).toEqual(pendingRequest);
+    });
+  });
+
+  it('never lets a late seed overwrite what the stream already pushed', async () => {
+    let release!: (v: SessionSummary[]) => void;
+    listSessions.mockReturnValue(new Promise<SessionSummary[]>((r) => { release = r; }));
+    const { result } = renderHook(() => useDashboardStream());
+    act(() => { FakeEventSource.last!.emit(summary({ id: 's1', turns: 7 })); });
+    await act(async () => { release([summary({ id: 's1', turns: 0 })]); });
+    await waitFor(() => expect(result.current.summaries[0].turns).toBe(7));
   });
 
   it('closes the stream on unmount so reconnects do not pile up', () => {

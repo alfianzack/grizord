@@ -8,6 +8,7 @@ const ALLOWED_MODES = ['default', 'plan'];
 function validate(body: NewAgent): string | null {
   if (!body?.name) return 'name is required';
   if (!body?.cwd) return 'cwd is required';
+  if (!body?.model) return 'model is required';
   if (!ALLOWED_MODES.includes(body.permissionMode)) {
     return `permissionMode must be one of ${ALLOWED_MODES.join(', ')}: ` +
       'acceptEdits and bypassPermissions auto-approve tool calls and suppress permission cards';

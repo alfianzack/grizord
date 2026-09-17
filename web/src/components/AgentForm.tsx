@@ -89,6 +89,7 @@ export function AgentForm({
         <input
           value={maxTurns}
           onChange={(e) => setMaxTurns(e.target.value)}
+          type="number"
           inputMode="numeric"
           className={FIELD}
         />

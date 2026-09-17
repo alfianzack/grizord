@@ -54,6 +54,13 @@ describe('agent routes', () => {
     expect(await res.text()).toMatch(/permissionMode/i);
   });
 
+  it('rejects a missing model with 400 instead of a raw 500', async () => {
+    const { model, ...rest } = agentInput;
+    const res = await post('/api/agents', rest);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toMatch(/model/i);
+  });
+
   it('409s deleting an agent that still has sessions', async () => {
     const agentId = await createTestAgent();
     await post('/api/sessions', { agentId, prompt: 'go' });

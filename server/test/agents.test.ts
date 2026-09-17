@@ -1,0 +1,55 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import type { Database } from 'better-sqlite3';
+import { openDb } from '../src/db/index.ts';
+import { createAgent, listAgents, getAgent, updateAgent, deleteAgent } from '../src/db/agents.ts';
+import type { NewAgent } from '@rowan/shared';
+
+const input: NewAgent = {
+  name: 'test-fixer',
+  description: 'fixes failing tests',
+  cwd: '/proj/api',
+  systemPrompt: null,
+  model: 'claude-opus-5',
+  disallowedTools: ['WebFetch'],
+  permissionMode: 'default',
+  maxTurns: 20,
+};
+
+let db: Database;
+beforeEach(() => {
+  db = openDb(':memory:');
+});
+
+describe('agent repository', () => {
+  it('round-trips an agent including its JSON tool list', () => {
+    const created = createAgent(db, input);
+    expect(created.id).toBeTruthy();
+    const found = getAgent(db, created.id);
+    expect(found?.name).toBe('test-fixer');
+    expect(found?.disallowedTools).toEqual(['WebFetch']);
+    expect(found?.maxTurns).toBe(20);
+  });
+
+  it('lists agents', () => {
+    createAgent(db, input);
+    createAgent(db, { ...input, name: 'doc-writer' });
+    expect(listAgents(db).map((a) => a.name).sort()).toEqual(['doc-writer', 'test-fixer']);
+  });
+
+  it('updates an agent and bumps updatedAt', () => {
+    const created = createAgent(db, input);
+    const updated = updateAgent(db, created.id, { ...input, name: 'renamed' });
+    expect(updated.name).toBe('renamed');
+    expect(updated.updatedAt).toBeGreaterThanOrEqual(created.updatedAt);
+  });
+
+  it('deletes an agent', () => {
+    const created = createAgent(db, input);
+    deleteAgent(db, created.id);
+    expect(getAgent(db, created.id)).toBeNull();
+  });
+
+  it('returns null for an unknown id', () => {
+    expect(getAgent(db, 'nope')).toBeNull();
+  });
+});

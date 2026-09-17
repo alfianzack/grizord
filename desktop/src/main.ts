@@ -9,6 +9,7 @@ import { Backend } from './backend.js';
 import { PtyManager } from './pty-manager.js';
 import { CHANNELS, type DataOp } from './channels.js';
 import { statusFor } from './status.js';
+import { actionFor } from './shortcuts.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 
@@ -210,6 +211,22 @@ async function boot() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  // xterm swallows keydown, so shortcuts are intercepted here — before the page
+  // sees the key — rather than with a listener in the renderer.
+  win.webContents.on('before-input-event', (event, input) => {
+    const action = actionFor({
+      type: input.type,
+      key: input.key,
+      control: input.control,
+      meta: input.meta,
+      alt: input.alt,
+      shift: input.shift,
+    });
+    if (!action) return;
+    event.preventDefault();
+    win?.webContents.send(CHANNELS.shortcut, action);
   });
 
   // Nothing remote is ever loaded, and no popups are opened.

@@ -18,6 +18,8 @@ export const CHANNELS = {
   subSession: 'rowan:data:subSession',
   summary: 'rowan:data:summary',
   sessionEvent: 'rowan:data:sessionEvent',
+  // keyboard
+  shortcut: 'rowan:app:shortcut',
   // app
   pickFolder: 'rowan:app:pickFolder',
   openInOS: 'rowan:app:openInOS',

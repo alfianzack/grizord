@@ -21,7 +21,19 @@ vi.mock('@/components/TerminalPane', () => ({
 
 import HomePage from '@/app/page';
 
+const shortcutHandlers: Array<(a: 'new-terminal' | 'new-tab') => void> = [];
+
 const bridge = {
+  app: {
+    // The tab shell subscribes on mount; tests can fire a shortcut by calling
+    // the captured handler.
+    onShortcut: vi.fn((cb: (a: 'new-terminal' | 'new-tab') => void) => {
+      shortcutHandlers.push(cb);
+      return () => {};
+    }),
+    pickFolder: vi.fn(async () => null),
+    openInOS: vi.fn(async () => {}),
+  },
   pty: {
     list: vi.fn(async () => [] as Array<{ sessionId: string; state: string; cwd: string; isTerminal: boolean }>),
     createTerminal: vi.fn(async () => ({ terminalId: 'term:1', cwd: 'C:/proj/api' })),
@@ -32,6 +44,8 @@ const bridge = {
 
 beforeEach(() => {
   summaries.length = 0;
+  shortcutHandlers.length = 0;
+  localStorage.clear();
   bridge.pty.list.mockResolvedValue([]);
   bridge.pty.createTerminal.mockResolvedValue({ terminalId: 'term:1', cwd: 'C:/proj/api' });
   vi.stubGlobal('window', Object.assign(window, { rowan: bridge }));
@@ -45,12 +59,13 @@ afterEach(() => {
 describe('HomePage', () => {
   it('offers New terminal in the desktop app', async () => {
     render(<HomePage />);
-    expect(await screen.findByRole('button', { name: /new terminal/i })).toBeInTheDocument();
+    expect((await screen.findAllByRole('button', { name: /new terminal/i })).length)
+      .toBeGreaterThan(0);
   });
 
   it('opens a terminal tile showing its folder', async () => {
     render(<HomePage />);
-    await userEvent.click(await screen.findByRole('button', { name: /new terminal/i }));
+    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
 
     await waitFor(() => {
       expect(screen.getByTestId('terminal-pane')).toHaveTextContent('term:1');
@@ -63,7 +78,7 @@ describe('HomePage', () => {
   it('does not open a tile when the folder dialog is cancelled', async () => {
     bridge.pty.createTerminal.mockResolvedValue(null as never);
     render(<HomePage />);
-    await userEvent.click(await screen.findByRole('button', { name: /new terminal/i }));
+    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
     await waitFor(() => {
       expect(screen.queryByTestId('terminal-pane')).not.toBeInTheDocument();
     });
@@ -71,7 +86,7 @@ describe('HomePage', () => {
 
   it('kills the shell when its tile is closed', async () => {
     render(<HomePage />);
-    await userEvent.click(await screen.findByRole('button', { name: /new terminal/i }));
+    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
     await screen.findByTestId('terminal-pane');
 
     await userEvent.click(screen.getByTitle(/close terminal/i));
@@ -98,7 +113,28 @@ describe('HomePage', () => {
     delete (window as { rowan?: unknown }).rowan;
     render(<HomePage />);
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /new terminal/i })).not.toBeInTheDocument();
+      expect(screen.queryAllByRole('button', { name: /new terminal/i })).toHaveLength(0);
+    });
+  });
+
+  it('opens a terminal when main reports the Ctrl+N shortcut', async () => {
+    render(<HomePage />);
+    await waitFor(() => expect(shortcutHandlers.length).toBeGreaterThan(0));
+
+    shortcutHandlers[0]('new-terminal');
+    await waitFor(() => {
+      expect(bridge.pty.createTerminal).toHaveBeenCalled();
+    });
+  });
+
+  it('opens a tab when main reports the Ctrl+T shortcut', async () => {
+    render(<HomePage />);
+    await waitFor(() => expect(shortcutHandlers.length).toBeGreaterThan(0));
+
+    const before = screen.getAllByRole('button', { name: /^Terminals/ }).length;
+    shortcutHandlers[0]('new-tab');
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /^Terminals/ }).length).toBe(before + 1);
     });
   });
 });

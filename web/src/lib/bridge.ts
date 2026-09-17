@@ -31,6 +31,7 @@ export interface RowanBridge {
     onSessionEvent(sessionId: string, cb: (event: unknown) => void): () => void;
   };
   app: {
+    onShortcut(cb: (action: 'new-terminal' | 'new-tab') => void): () => void;
     pickFolder(): Promise<string | null>;
     openInOS(cwd: string): Promise<void>;
   };

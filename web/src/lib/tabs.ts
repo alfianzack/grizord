@@ -1,0 +1,173 @@
+'use client';
+
+/**
+ * Tab state for the desktop window.
+ *
+ * Pure functions over an immutable state object, persisted to localStorage.
+ * Tab layout is per-machine UI state, so it lives here rather than in SQLite —
+ * but note that when the SSH tab arrives, its host and key configuration does
+ * NOT belong in here. That is configuration to edit and back up, and it wants a
+ * real table with the tab referencing it by id.
+ */
+
+export type TabKind = 'terminals' | 'agents';
+
+export interface Tab {
+  id: string;
+  kind: TabKind;
+  title: string;
+  /** Terminals tabs only; always present so the shape is uniform. */
+  terminalIds: string[];
+}
+
+export interface TabState {
+  tabs: Tab[];
+  activeId: string;
+}
+
+export const TABS_KEY = 'rowan.tabs.v1';
+
+const DEFAULT_TITLE: Record<TabKind, string> = {
+  terminals: 'Terminals',
+  agents: 'Agents',
+};
+
+function makeId(): string {
+  return `tab-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+}
+
+function makeTab(kind: TabKind): Tab {
+  return { id: makeId(), kind, title: DEFAULT_TITLE[kind], terminalIds: [] };
+}
+
+export function initialState(): TabState {
+  const first = makeTab('terminals');
+  return { tabs: [first], activeId: first.id };
+}
+
+export function addTab(state: TabState, kind: TabKind): TabState {
+  const tab = makeTab(kind);
+  return { tabs: [...state.tabs, tab], activeId: tab.id };
+}
+
+/**
+ * Closing the last tab is refused: an empty window has no way back, and the
+ * new-tab control lives in the tab bar itself.
+ */
+export function closeTab(state: TabState, id: string): TabState {
+  if (state.tabs.length <= 1) return state;
+  const index = state.tabs.findIndex((t) => t.id === id);
+  if (index === -1) return state;
+
+  const tabs = state.tabs.filter((t) => t.id !== id);
+  const activeId = state.activeId === id
+    ? (tabs[Math.min(index, tabs.length - 1)]?.id ?? tabs[0].id)
+    : state.activeId;
+  return { tabs, activeId };
+}
+
+export function activateTab(state: TabState, id: string): TabState {
+  return state.tabs.some((t) => t.id === id) ? { ...state, activeId: id } : state;
+}
+
+export function renameTab(state: TabState, id: string, title: string): TabState {
+  const trimmed = title.trim();
+  if (!trimmed) return state;
+  return {
+    ...state,
+    tabs: state.tabs.map((t) => (t.id === id ? { ...t, title: trimmed } : t)),
+  };
+}
+
+/** No-op unless the active tab is a terminals tab. */
+export function addTerminalToActive(state: TabState, terminalId: string): TabState {
+  return {
+    ...state,
+    tabs: state.tabs.map((t) =>
+      t.id === state.activeId && t.kind === 'terminals' && !t.terminalIds.includes(terminalId)
+        ? { ...t, terminalIds: [...t.terminalIds, terminalId] }
+        : t,
+    ),
+  };
+}
+
+export function removeTerminal(state: TabState, terminalId: string): TabState {
+  return {
+    ...state,
+    tabs: state.tabs.map((t) =>
+      t.terminalIds.includes(terminalId)
+        ? { ...t, terminalIds: t.terminalIds.filter((id) => id !== terminalId) }
+        : t,
+    ),
+  };
+}
+
+/**
+ * Aligns tab contents with the shells main actually holds.
+ *
+ * Dropping dead ids is the obvious half. The half that matters is **adopting**
+ * a live shell no tab claims: it would otherwise occupy a slot against the
+ * 12-shell cap with nothing able to display or close it, and the operator would
+ * hit "too many shells open" looking at an empty screen.
+ */
+export function reconcileTerminals(state: TabState, liveIds: string[]): TabState {
+  const live = new Set(liveIds);
+
+  const tabs = state.tabs.map((t) => {
+    const kept = t.terminalIds.filter((id) => live.has(id));
+    return kept.length === t.terminalIds.length ? t : { ...t, terminalIds: kept };
+  });
+
+  const claimed = new Set(tabs.flatMap((t) => t.terminalIds));
+  const orphans = liveIds.filter((id) => !claimed.has(id));
+  if (!orphans.length) return { ...state, tabs };
+
+  const homeIndex = tabs.findIndex((t) => t.kind === 'terminals');
+  if (homeIndex === -1) {
+    const home = { ...makeTab('terminals'), terminalIds: orphans };
+    return { tabs: [...tabs, home], activeId: state.activeId };
+  }
+
+  return {
+    ...state,
+    tabs: tabs.map((t, i) =>
+      i === homeIndex ? { ...t, terminalIds: [...t.terminalIds, ...orphans] } : t,
+    ),
+  };
+}
+
+// ---------------------------------------------------------------- persistence
+
+function isTabState(v: unknown): v is TabState {
+  if (!v || typeof v !== 'object') return false;
+  const s = v as Partial<TabState>;
+  if (!Array.isArray(s.tabs) || typeof s.activeId !== 'string') return false;
+  return s.tabs.every((t) =>
+    t && typeof t.id === 'string' && typeof t.title === 'string'
+    && (t.kind === 'terminals' || t.kind === 'agents')
+    && Array.isArray(t.terminalIds));
+}
+
+export function loadTabs(): TabState {
+  try {
+    const raw = localStorage.getItem(TABS_KEY);
+    if (!raw) return initialState();
+    const parsed: unknown = JSON.parse(raw);
+    if (!isTabState(parsed) || parsed.tabs.length === 0) return initialState();
+    // A stored activeId pointing at a tab that is gone would leave a blank window.
+    return parsed.tabs.some((t) => t.id === parsed.activeId)
+      ? parsed
+      : { ...parsed, activeId: parsed.tabs[0].id };
+  } catch {
+    return initialState();
+  }
+}
+
+export function saveTabs(state: TabState): void {
+  try {
+    localStorage.setItem(TABS_KEY, JSON.stringify(state));
+  } catch {
+    // Private mode, cleared site data, quota. Losing the layout is survivable;
+    // taking the window down over it is not.
+  }
+}

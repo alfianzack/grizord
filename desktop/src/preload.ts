@@ -84,6 +84,12 @@ const api = {
   },
 
   app: {
+    /** Fires for Ctrl+N / Ctrl+T, caught in main before the terminal sees them. */
+    onShortcut(cb: (action: 'new-terminal' | 'new-tab') => void): () => void {
+      const fn = (_e: unknown, action: 'new-terminal' | 'new-tab') => cb(action);
+      ipcRenderer.on(CHANNELS.shortcut, fn);
+      return () => { ipcRenderer.removeListener(CHANNELS.shortcut, fn); };
+    },
     pickFolder: (): Promise<string | null> => ipcRenderer.invoke(CHANNELS.pickFolder),
     openInOS: (cwd: string): Promise<void> => ipcRenderer.invoke(CHANNELS.openInOS, cwd),
   },

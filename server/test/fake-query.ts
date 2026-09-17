@@ -1,0 +1,67 @@
+import { PushQueue } from '../src/push-queue.ts';
+import type { QueryFn, QueryHandle } from '../src/sdk.ts';
+
+export class FakeQuery implements QueryHandle {
+  readonly options: Record<string, unknown>;
+  readonly sentMessages: unknown[] = [];
+  interrupted = false;
+  #out = new PushQueue<unknown>();
+  #error: Error | null = null;
+
+  constructor(prompt: AsyncIterable<unknown>, options: Record<string, unknown>) {
+    this.options = options;
+    void (async () => {
+      for await (const m of prompt) this.sentMessages.push(m);
+    })();
+  }
+
+  /** Simulate the SDK emitting a message to the consumer loop. */
+  emit(msg: unknown): void {
+    this.#out.push(msg);
+  }
+
+  /** Simulate the SDK's stream ending. */
+  end(): void {
+    this.#out.close();
+  }
+
+  /**
+   * Simulate the SDK stream erroring mid-session. PushQueue has no error
+   * channel, so we close it as usual and have the iterator we hand out
+   * throw once the buffered messages (if any) are drained.
+   */
+  fail(err: Error): void {
+    this.#error = err;
+    this.#out.close();
+  }
+
+  async interrupt(): Promise<void> {
+    this.interrupted = true;
+    // The real SDK's interrupt() terminates the query; mirror that so
+    // consume loops in tests don't hang waiting for more messages.
+    this.end();
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<unknown> {
+    const inner = this.#out[Symbol.asyncIterator]();
+    return {
+      next: async (): Promise<IteratorResult<unknown>> => {
+        const result = await inner.next();
+        if (result.done && this.#error) {
+          throw this.#error;
+        }
+        return result;
+      },
+    };
+  }
+}
+
+export function makeFakeQueryFn(): { queryFn: QueryFn; instances: FakeQuery[] } {
+  const instances: FakeQuery[] = [];
+  const queryFn: QueryFn = ({ prompt, options }) => {
+    const q = new FakeQuery(prompt, options);
+    instances.push(q);
+    return q;
+  };
+  return { queryFn, instances };
+}

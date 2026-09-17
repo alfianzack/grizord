@@ -224,8 +224,7 @@ Create `desktop/test/connections.test.ts`:
 
 ```ts
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -536,7 +535,7 @@ git commit -m "feat(desktop): connection table with sealed passwords"
   ensureRoom(): void;                                   // throws at the cap
   adopt(id: string, pty: PtyLike, label: string): void; // registers a ready shell
   ```
-  and `ShellInfo` gains `label: string`.
+  and `ShellInfo` gains `label: string` and `kind: 'local' | 'ssh'`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -553,6 +552,7 @@ describe('PtyManager.adopt', () => {
     expect(spawned).toHaveLength(0);
     const info = manager.list().find((s) => s.sessionId === 'ssh:1');
     expect(info?.label).toBe('root@10.0.0.5:22');
+    expect(info?.kind).toBe('ssh');
     expect(info?.cwd).toBe('');
     expect(info?.state).toBe('live');
   });
@@ -634,11 +634,24 @@ describe('PtyManager.ensureRoom', () => {
   });
 });
 
-describe('ShellInfo.label', () => {
-  it('labels a local terminal with its directory', () => {
+describe('ShellInfo.label and kind', () => {
+  it('labels a local terminal with its directory and marks it local', () => {
     const { manager } = makeManager();
     manager.createTerminal('term:1', '/proj/api');
     expect(manager.list()[0].label).toBe('/proj/api');
+    expect(manager.list()[0].kind).toBe('local');
+  });
+
+  it('lets a caller tell remote shells from local ones', () => {
+    // The home screen adopts unclaimed LOCAL shells into a terminals tab. A
+    // remote one must not be swept up that way: it belongs to the Connection tab.
+    const { manager } = makeManager();
+    manager.createTerminal('term:1', '/proj/api');
+    manager.adopt('ssh:1', new FakePty({ shell: 'ssh', cwd: '', cols: 80, rows: 24 }), 'root@host');
+    expect(manager.list().filter((s) => s.kind === 'local').map((s) => s.sessionId))
+      .toEqual(['term:1']);
+    expect(manager.list().filter((s) => s.kind === 'ssh').map((s) => s.sessionId))
+      .toEqual(['ssh:1']);
   });
 });
 ```
@@ -661,6 +674,8 @@ export interface ShellInfo {
   cwd: string;
   /** What to show on the tile: a directory locally, `user@host:port` remotely. */
   label: string;
+  /** Where the shell runs. The home screen only adopts unclaimed `local` ones. */
+  kind: 'local' | 'ssh';
   /** True for a terminal the operator opened directly, with no agent behind it. */
   isTerminal: boolean;
 }
@@ -674,6 +689,7 @@ interface LiveShell {
   pty: PtyLike;
   cwd: string;
   label: string;
+  kind: 'local' | 'ssh';
   /** True when the shell arrived ready-made (a remote one) and cannot be respawned. */
   adopted: boolean;
   state: 'live' | 'exited';
@@ -691,7 +707,7 @@ Replace `#spawnInto` with a spawn that delegates to a shared `#register`:
 ```ts
   #spawnInto(sessionId: string, cwd: string, isTerminal: boolean): void {
     const pty = this.#deps.spawn({ shell: this.#deps.shell, cwd, cols: 80, rows: 24 });
-    this.#register({ sessionId, pty, cwd, label: cwd, isTerminal, adopted: false });
+    this.#register({ sessionId, pty, cwd, label: cwd, kind: 'local', isTerminal, adopted: false });
   }
 
   /**
@@ -703,12 +719,12 @@ Replace `#spawnInto` with a spawn that delegates to a shared `#register`:
    */
   adopt(id: string, pty: PtyLike, label: string): void {
     if (this.#shells.has(id)) throw new Error(`a shell is already open for ${id}`);
-    this.#register({ sessionId: id, pty, cwd: '', label, isTerminal: true, adopted: true });
+    this.#register({ sessionId: id, pty, cwd: '', label, kind: 'ssh', isTerminal: true, adopted: true });
   }
 
   #register(args: {
     sessionId: string; pty: PtyLike; cwd: string; label: string;
-    isTerminal: boolean; adopted: boolean;
+    kind: 'local' | 'ssh'; isTerminal: boolean; adopted: boolean;
   }): void {
     const shell: LiveShell = {
       ...args,
@@ -770,6 +786,7 @@ Finally include `label` in `list()`:
       sessionEnded: s.sessionEnded,
       cwd: s.cwd,
       label: s.label,
+      kind: s.kind,
       isTerminal: s.isTerminal,
     }));
   }
@@ -865,10 +882,16 @@ class FakeClient implements SshClientLike {
   becomeReady() { this.#handlers.get('ready')?.(undefined); }
   /** Simulate a transport-level failure. */
   fail(err: Error) { this.#handlers.get('error')?.(err); }
-  /** Run the hostVerifier the way ssh2 would. */
-  verify(key: Buffer): Promise<boolean> {
+  /**
+   * Runs the hostVerifier the way ssh2 does — including the part that matters:
+   * a refusal aborts the handshake with an error, which is what makes
+   * connectSsh's promise settle.
+   */
+  async verify(key: Buffer): Promise<boolean> {
     const verifier = this.config.hostVerifier as (k: Buffer, cb: (ok: boolean) => void) => void;
-    return new Promise((resolve) => verifier(key, resolve));
+    const ok = await new Promise<boolean>((resolve) => verifier(key, resolve));
+    if (!ok) this.fail(Object.assign(new Error('Host verification failed'), { level: 'client-socket' }));
+    return ok;
   }
 }
 
@@ -900,7 +923,7 @@ const target = {
 function harness(overrides: Partial<typeof target> = {}) {
   const client = new FakeClient();
   const remembered: string[] = [];
-  const trustHostKey = vi.fn(async () => true);
+  const trustHostKey = vi.fn(async (_fp: string, _host: string) => true);
   const promise = connectSsh({ ...target, ...overrides }, {
     trustHostKey,
     rememberHostKey: (fp) => remembered.push(fp),
@@ -997,17 +1020,20 @@ describe('connectSsh session', () => {
 });
 
 describe('connectSsh failures', () => {
-  it.each([
-    ['client-authentication', undefined, /authentication failed/i],
-    [undefined, 'ENOTFOUND', /could not be found/i],
-    [undefined, 'ECONNREFUSED', /refused/i],
-    [undefined, 'ETIMEDOUT', /timed out/i],
-  ])('turns level=%s code=%s into a readable message', async (level, code, expected) => {
-    const { client, promise } = harness();
-    const err = Object.assign(new Error('raw ssh2 text'), { level, code });
-    client.fail(err);
-    await expect(promise).rejects.toThrow(expected);
-  });
+  const cases: Array<{ what: string; level?: string; code?: string; expected: RegExp }> = [
+    { what: 'a rejected password', level: 'client-authentication', expected: /authentication failed/i },
+    { what: 'an unknown host', code: 'ENOTFOUND', expected: /could not be found/i },
+    { what: 'a closed port', code: 'ECONNREFUSED', expected: /refused/i },
+    { what: 'a silent host', code: 'ETIMEDOUT', expected: /timed out/i },
+  ];
+
+  for (const { what, level, code, expected } of cases) {
+    it(`turns ${what} into a readable message`, async () => {
+      const { client, promise } = harness();
+      client.fail(Object.assign(new Error('raw ssh2 text'), { level, code }));
+      await expect(promise).rejects.toThrow(expected);
+    });
+  }
 
   it('falls back to a generic message for an unknown failure', async () => {
     const { client, promise } = harness();
@@ -1026,6 +1052,7 @@ Expected: FAIL — `Cannot find module '../src/ssh.ts'`.
 
 ```ts
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import type { PtyLike } from './pty-manager.ts';
 
 /**
@@ -1097,9 +1124,12 @@ function readable(err: SshError, host: string): Error {
   }
 }
 
+// The desktop main bundle is ESM, so `require` has to be constructed.
+const requireCjs = createRequire(import.meta.url);
+
 function defaultClient(): SshClientLike {
-  // Required lazily so the module can be unit-tested without ssh2 loaded.
-  const { Client } = require('ssh2') as { Client: new () => SshClientLike };
+  // Resolved lazily so this module can be unit-tested without ssh2 loaded.
+  const { Client } = requireCjs('ssh2') as { Client: new () => SshClientLike };
   return new Client();
 }
 
@@ -1174,7 +1204,7 @@ function wrap(client: SshClientLike, stream: SshStreamLike): PtyLike {
 }
 ```
 
-Note on `require`: `desktop/src/main.ts` is bundled by esbuild as ESM with a `createRequire` banner, so `require` resolves at runtime. The unit tests never reach `defaultClient`, because every test injects `makeClient`.
+Note on `createRequire`: the desktop main bundle is ESM, where a bare `require` does not exist. `createRequire(import.meta.url)` builds one. The unit tests never reach `defaultClient`, because every test injects `makeClient` — which is why `ssh2` itself is never loaded during the suite.
 
 - [ ] **Step 5: Run the test to verify it passes**
 
@@ -1235,6 +1265,7 @@ import {
   ensureConnectionTable, createConnection, getConnection,
 } from '../src/db/connections.ts';
 import { connectConnection } from '../src/ssh-service.ts';
+import type { connectSsh } from '../src/ssh.ts';
 
 function fakeSecrets(): Secrets {
   return {
@@ -1272,10 +1303,14 @@ function harness(opts: { maxShells?: number } = {}) {
     shell: 'fake-shell',
     maxShells: opts.maxShells,
   });
-  const connect = vi.fn(async () => fakePty());
+  // Declared with its real parameters so mockImplementation can read them.
+  const connect = vi.fn(async (
+    _target: Parameters<typeof connectSsh>[0],
+    _deps: Parameters<typeof connectSsh>[1],
+  ): Promise<PtyLike> => fakePty());
   const deps = {
     db, secrets: fakeSecrets(), ptys, connect,
-    trustHostKey: vi.fn(async () => true),
+    trustHostKey: vi.fn(async (_fp: string, _host: string) => true),
   };
   return { ptys, connect, deps };
 }
@@ -1484,7 +1519,7 @@ git commit -m "feat(desktop): connect service turning a connection id into a she
   remove(id: string): Promise<void>;
   connect(id: string, password?: string): Promise<{ terminalId: string; label: string }>;
   ```
-  and `RowanBridge.pty.list()` entries gain `label: string`.
+  and `RowanBridge.pty.list()` entries gain `label: string` and `kind: 'local' | 'ssh'`.
 
 This task has no new unit tests: it is wiring across the Electron process boundary, which the existing suite does not model. It is verified by typecheck, by the untouched suites staying green, and by Task 10's launch check.
 
@@ -1590,7 +1625,7 @@ Add the import and the group:
 import type { Connection, ConnectionInput } from '@rowan/shared';
 ```
 
-Inside `RowanBridge`, add `label: string;` to the `pty.list()` element type, and add:
+Inside `RowanBridge`, add `label: string;` and `kind: 'local' | 'ssh';` to the `pty.list()` element type, and add:
 
 ```ts
   /** Present only in the desktop app; the browser build has no SSH. */
@@ -2473,6 +2508,14 @@ const saved: Connection = {
 };
 const noPassword: Connection = { ...saved, id: 'c2', name: 'bare', hasPassword: false };
 
+const pty = {
+  kill: vi.fn(async () => {}),
+  list: vi.fn(async (): Promise<Array<{
+    sessionId: string; state: string; cwd: string; label: string;
+    kind: 'local' | 'ssh'; isTerminal: boolean;
+  }>> => []),
+};
+
 const ssh = {
   list: vi.fn(async (): Promise<Connection[]> => [saved]),
   create: vi.fn(async (): Promise<Connection> => saved),
@@ -2485,7 +2528,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   ssh.list.mockResolvedValue([saved]);
   ssh.connect.mockResolvedValue({ terminalId: 'ssh:1', label: 'root@10.0.0.5:22' });
-  (window as unknown as { rowan?: unknown }).rowan = { ssh, pty: { kill: vi.fn(async () => {}) } };
+  pty.list.mockResolvedValue([]);
+  (window as unknown as { rowan?: unknown }).rowan = { ssh, pty };
 });
 
 describe('ConnectionsTab', () => {
@@ -2499,9 +2543,21 @@ describe('ConnectionsTab', () => {
     render(<ConnectionsTab desktop />);
     await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
 
+    // The id is the whole payload: the host, the user and the secret stay in main.
     expect(ssh.connect).toHaveBeenCalledWith('c1', undefined);
-    expect(await screen.findByTestId('terminal-pane')).toBeTruthy();
-    expect(screen.getByText('root@10.0.0.5:22')).toBeTruthy();
+    expect(await screen.findByTestId('terminal-pane')).toHaveTextContent('ssh:1');
+  });
+
+  it('re-adopts remote shells that are still open, so a reload cannot strand them', async () => {
+    pty.list.mockResolvedValue([
+      { sessionId: 'ssh:old', state: 'live', cwd: '', label: 'root@10.0.0.5:22', kind: 'ssh', isTerminal: true },
+      { sessionId: 'term:1', state: 'live', cwd: 'C:/proj', label: 'C:/proj', kind: 'local', isTerminal: true },
+    ]);
+    render(<ConnectionsTab desktop />);
+
+    // The remote one comes back; the local terminal belongs to another tab.
+    expect(await screen.findByTestId('terminal-pane')).toHaveTextContent('ssh:old');
+    expect(screen.getAllByTestId('terminal-pane')).toHaveLength(1);
   });
 
   it('shows a readable error when the connect fails, and opens no pane', async () => {
@@ -2724,6 +2780,20 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
 
   useEffect(() => { if (desktop) void refresh(); }, [desktop, refresh]);
 
+  /**
+   * Remote shells outlive this component. Without re-adopting them, a window
+   * reload leaves them running in main against the shell cap with nothing able
+   * to show or close them — the same trap `reconcileTerminals` exists to avoid.
+   */
+  useEffect(() => {
+    if (!desktop) return;
+    void getBridge()?.pty.list().then((shells) => {
+      setOpen(shells
+        .filter((s) => s.kind === 'ssh')
+        .map((s) => ({ id: s.sessionId, title: s.label })));
+    });
+  }, [desktop]);
+
   const connect = useCallback(async (c: Connection, password?: string) => {
     const ssh = getBridge()?.ssh;
     if (!ssh) return;
@@ -2800,7 +2870,7 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
             >
               <span className="font-medium">{c.name}</span>
               <span className="text-xs text-[var(--color-muted)]">
-                {c.username}@{c.host}:{c.port}
+                {`${c.username}@${c.host}:${c.port}`}
               </span>
             </button>
             <button
@@ -2952,7 +3022,13 @@ Replace the tab body block at the end of the component:
       )}
 ```
 
-And hide the `+ New terminal` button on the Connection tab — it already checks `active?.kind === 'terminals'`, so no change is needed there. Verify that condition is present and unchanged.
+Also narrow the shell-reconciling effect so remote shells are not swept into a terminals tab as untitled orphans — the Connection tab owns them:
+
+```tsx
+      const terminals = shells.filter((s) => s.isTerminal && s.kind === 'local');
+```
+
+The `+ New terminal` button already checks `active?.kind === 'terminals'`, so it hides itself on the Connection tab. Verify that condition is present and unchanged.
 
 - [ ] **Step 6: Run the tests to verify they pass**
 
@@ -3005,7 +3081,7 @@ Expected: a number greater than zero. If it is zero, `ssh2` is in the wrong depe
 
 Run:
 ```bash
-powershell -Command "$p = Start-Process 'desktop\release\win-unpacked\Rowan.exe' -PassThru; Start-Sleep -Seconds 12; if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { 'ALIVE'; Stop-Process -Id $p.Id -Force } else { 'EXITED ' + $p.ExitCode }"
+powershell -Command '$p = Start-Process "desktop\release\win-unpacked\Rowan.exe" -PassThru; Start-Sleep -Seconds 12; if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { "ALIVE"; Stop-Process -Id $p.Id -Force } else { "EXITED " + $p.ExitCode }' 
 ```
 Expected: `ALIVE`. Do **not** dial a real server: connecting to a host is the operator's decision, not the implementer's.
 

@@ -169,7 +169,14 @@ export function connectSsh(t: SshTarget, deps: SshDeps): Promise<PtyLike> {
 function wrap(client: SshClientLike, stream: SshStreamLike): PtyLike {
   /** The real exit status, when the remote shell reports one before closing. */
   let exitCode = 0;
-  stream.on('exit', ((code: number) => { exitCode = code; }) as never);
+  // ssh2's ClientChannel 'exit' has two shapes: `(code: number)` for a normal exit,
+  // and `(code: null, signal: string, ...)` when the remote process was killed by a
+  // signal (SIGTERM, SIGKILL, ...). Typing both here — rather than casting the
+  // handler away — is what caught the second shape: a signal kill is not a clean
+  // exit, so it must not fall back to the "no exit event at all" default of 0.
+  stream.on('exit', (code: number | null, _signal?: string) => {
+    exitCode = typeof code === 'number' ? code : 1;
+  });
 
   return {
     onData(cb) {

@@ -54,12 +54,12 @@ class FakeStream implements SshStreamLike {
   closed = false;
   #data: ((c: Buffer | string) => void)[] = [];
   #close: (() => void)[] = [];
-  #exit: ((code: number) => void)[] = [];
+  #exit: ((code: number | null, signal?: string) => void)[] = [];
 
   on(event: string, cb: (...a: never[]) => void) {
     if (event === 'data') this.#data.push(cb as (c: Buffer | string) => void);
     if (event === 'close') this.#close.push(cb as () => void);
-    if (event === 'exit') this.#exit.push(cb as (code: number) => void);
+    if (event === 'exit') this.#exit.push(cb as (code: number | null, signal?: string) => void);
     return this;
   }
   write(d: string) { this.written.push(d); }
@@ -67,8 +67,10 @@ class FakeStream implements SshStreamLike {
   close() { this.closed = true; }
 
   emit(d: string) { for (const cb of this.#data) cb(Buffer.from(d, 'utf8')); }
-  /** Simulate the remote command exiting, as ssh2 does — before the channel closes. */
+  /** Simulate the remote command exiting normally, as ssh2 does — before the channel closes. */
   exit(code: number) { for (const cb of this.#exit) cb(code); }
+  /** Simulate the remote command being killed by a signal — ssh2's other 'exit' shape. */
+  exitBySignal(signal: string) { for (const cb of this.#exit) cb(null, signal); }
   finish() { for (const cb of this.#close) cb(); }
 }
 
@@ -246,6 +248,19 @@ describe('connectSsh session', () => {
     pty.onExit((e) => codes.push(e.exitCode));
     client.stream.finish();
     expect(codes).toEqual([0]);
+  });
+
+  it('reports a non-zero, numeric exit code when the remote shell is killed by a signal', async () => {
+    const { client, promise } = harness();
+    client.becomeReady();
+    const pty = await promise;
+    const codes: number[] = [];
+    pty.onExit((e) => codes.push(e.exitCode));
+    client.stream.exitBySignal('TERM');
+    client.stream.finish();
+    expect(codes).toHaveLength(1);
+    expect(typeof codes[0]).toBe('number');
+    expect(codes[0]).not.toBe(0);
   });
 });
 

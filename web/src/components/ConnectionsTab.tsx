@@ -89,11 +89,15 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
     try {
       if (mode.kind === 'edit') await ssh.update(mode.connection.id, toInput(draft, true));
       else await ssh.create(toInput(draft, false));
-      // Awaited before the form closes: the password-gating decision on the
-      // next connect reads `connections`, so a stale list here could route a
-      // freshly-secured connection back through the "type a password" prompt.
-      await refresh();
+      // The write is what decides success: close now, then refresh. A stale
+      // `connections` list after a failed refresh is harmless — main enforces
+      // "a typed password never overrides a stored one" on its own, so the
+      // worst case is a password prompt offered for a connection that
+      // already has one saved, which the service simply ignores. Holding the
+      // form open until refresh() settles bought nothing but a window where
+      // a second click re-submits the same draft as a duplicate.
       setMode({ kind: 'idle' });
+      await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -108,8 +112,11 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
     setDeleting(true);
     try {
       await ssh.remove(c.id);
-      await refresh();
+      // Same reasoning as `save`: the removal itself decided success, so the
+      // dialog closes now rather than staying captioned for a row that is
+      // already gone while refresh() is still in flight.
       setMode({ kind: 'idle' });
+      await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

@@ -162,21 +162,25 @@ describe('ConnectionsTab', () => {
     release(saved);
   });
 
-  it('keeps the form open and reports a failed refresh instead of trusting a stale list', async () => {
+  it('closes the form and reports a failed refresh after a successful create', async () => {
     render(<ConnectionsTab desktop />);
     await screen.findByText('vps');
 
-    // The update itself succeeds — only the follow-up refresh fails. If the
-    // form closed anyway, the still-stale `connections` list (hasPassword:
-    // false for a connection that may just have gained one) would decide the
-    // next connect's password prompt.
+    // The create itself succeeds — only the follow-up refresh fails. The
+    // write is what decided success, so the form still closes; a stale
+    // `connections` list is harmless (the service enforces the password
+    // invariant on its own), so the refresh failure is just surfaced as an
+    // error rather than reopening anything.
     ssh.list.mockRejectedValueOnce(new Error('list unavailable'));
 
-    await userEvent.click(await screen.findByRole('button', { name: /edit vps/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /new connection/i }));
+    await userEvent.type(screen.getByLabelText(/^name/i), 'prod');
+    await userEvent.type(screen.getByLabelText(/username/i), 'deploy');
+    await userEvent.type(screen.getByLabelText(/host/i), '192.168.1.9');
     await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
 
     expect(await screen.findByText(/list unavailable/i)).toBeTruthy();
-    expect(screen.getByRole('form', { name: /edit connection/i })).toBeTruthy();
+    expect(screen.queryByRole('form', { name: /new connection/i })).toBeNull();
   });
 
   it('edits without resending the stored password', async () => {
@@ -199,7 +203,9 @@ describe('ConnectionsTab', () => {
   });
 
   it('shows a readable error when delete fails, and leaves the confirm dialog usable', async () => {
-    ssh.remove.mockRejectedValue(new Error('server refused the delete'));
+    // Once, not persistent: a lingering rejection here would silently break
+    // every later test in this file that calls ssh.remove successfully.
+    ssh.remove.mockRejectedValueOnce(new Error('server refused the delete'));
     render(<ConnectionsTab desktop />);
     await userEvent.click(await screen.findByRole('button', { name: /delete vps/i }));
     await userEvent.click(await screen.findByRole('button', { name: /^delete$/i }));
@@ -208,6 +214,21 @@ describe('ConnectionsTab', () => {
     // The dialog is still there and its Cancel button still works — the
     // operator is not stranded by the failed call.
     await userEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(screen.queryByText(/delete the connection/i)).toBeNull();
+  });
+
+  it('closes the confirm dialog and reports a failed refresh after a successful delete', async () => {
+    render(<ConnectionsTab desktop />);
+    await screen.findByText('vps');
+
+    // The removal itself succeeds — only the follow-up refresh fails. The
+    // dialog should not stay captioned for a row that is already gone.
+    ssh.list.mockRejectedValueOnce(new Error('list unavailable'));
+
+    await userEvent.click(await screen.findByRole('button', { name: /delete vps/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /^delete$/i }));
+
+    expect(await screen.findByText(/list unavailable/i)).toBeTruthy();
     expect(screen.queryByText(/delete the connection/i)).toBeNull();
   });
 

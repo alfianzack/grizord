@@ -24,7 +24,10 @@ let apiUrl = '';
 function realSpawnChild(args: SpawnChildArgs): ChildHandle {
   const child = spawn(args.command, args.args, {
     cwd: args.cwd,
-    env: { ...process.env, ...args.env },
+    // ELECTRON_RUN_AS_NODE is load-bearing: `process.execPath` inside Electron is
+    // electron.exe, not node. Without it the backend launches as a second
+    // Electron app and silently never serves anything.
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', ...args.env },
     windowsHide: true,
   });
   const handle: ChildHandle = {
@@ -147,9 +150,11 @@ function registerIpc() {
 // ---------------------------------------------------------------- boot
 
 async function boot() {
+  console.log('[rowan] electron ready; node-pty loaded:', typeof nodePty.spawn === 'function');
   showSplash('starting the session supervisor…');
 
   const [apiPort, webPort] = await Promise.all([freePort(), freePort()]);
+  console.log('[rowan] ports', apiPort, webPort);
   apiUrl = `http://localhost:${apiPort}`;
 
   launcher = new Launcher({ spawnChild: realSpawnChild, probe, sleep });
@@ -164,6 +169,7 @@ async function boot() {
     shell: defaultShell(),
   });
 
+  console.log('[rowan] spawning children, serverDir=', join(REPO_ROOT, 'server'));
   showSplash('starting the web interface…');
   const { webUrl } = await launcher.start({
     serverDir: join(REPO_ROOT, 'server'),
@@ -171,9 +177,15 @@ async function boot() {
     apiPort,
     webPort,
     dbPath: join(app.getPath('userData'), 'rowan.db'),
-    nodeExec: process.execPath,
+    // NOT process.execPath. Inside Electron that is electron.exe, whose bundled
+    // Node (20.x in Electron 33) rejects --experimental-strip-types, and the
+    // backend runs TypeScript directly. The system Node is used instead.
+    // Packaging will need the server bundled to plain JS — its imports carry
+    // explicit .ts extensions, so tsc cannot emit it without rewriting them.
+    nodeExec: process.env.ROWAN_NODE ?? 'node',
   });
 
+  console.log('[rowan] children up:', apiUrl, webUrl);
   registerIpc();
 
   win = new BrowserWindow({
@@ -194,11 +206,13 @@ async function boot() {
 
   await win.loadURL(`${webUrl}/grid`);
   win.show();
+  console.log('[rowan] window shown at', `${webUrl}/grid`);
   splash?.close();
   splash = null;
 }
 
 app.whenReady().then(boot).catch((err: unknown) => {
+  console.error('[rowan] BOOT FAILED:', err instanceof Error ? err.stack : err);
   splash?.close();
   dialog.showErrorBox('Rowan failed to start', String(err instanceof Error ? err.stack : err));
   app.quit();

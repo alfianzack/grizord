@@ -7,6 +7,8 @@ import { getBridge, isDesktop } from '@/lib/bridge';
 import { TabBar } from '@/components/TabBar';
 import { TerminalsTab } from '@/components/TerminalsTab';
 import { AgentsTab } from '@/components/AgentsTab';
+import { ThemeButton } from '@/components/ThemeButton';
+import { SchemePicker } from '@/components/SchemePicker';
 import {
   loadTabs, saveTabs, addTab, closeTab, activateTab, renameTab,
   addTerminalToActive, removeTerminal, reconcileTerminals, initialState,
@@ -110,15 +112,15 @@ export default function HomePage() {
       />
 
       {!connected && (
-        <p className="rounded bg-[#0e0c0b] px-3 py-2 text-sm text-[var(--color-err)]">
+        <p className="rounded bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-err)]">
           Not connected to the backend.
         </p>
       )}
       {error && (
-        <p className="rounded bg-[#0e0c0b] px-3 py-2 text-sm text-[var(--color-err)]">{error}</p>
+        <p className="rounded bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-err)]">{error}</p>
       )}
 
-      <div className="flex items-center gap-3 text-sm text-[#2a1a06]">
+      <div className="flex items-center gap-3 text-sm text-[var(--color-on-bg)]">
         {active?.kind === 'terminals' && desktop && (
           <button
             type="button"
@@ -128,12 +130,17 @@ export default function HomePage() {
             + New terminal
           </button>
         )}
-        <Link
-          href="/sessions/new"
-          className="ml-auto text-xs text-[#2a1a06] underline-offset-2 hover:underline"
-        >
-          new agent session →
-        </Link>
+        <div className="ml-auto flex items-center gap-1">
+          <Link
+            href="/sessions/new"
+            className="text-xs text-[var(--color-on-bg)] underline-offset-2 hover:underline"
+          >
+            new agent session →
+          </Link>
+          {/* Two independent settings: Rowan's colour, and the terminals' colour. */}
+          <ThemeButton />
+          <SchemePicker />
+        </div>
       </div>
 
       {active?.kind === 'agents' ? (

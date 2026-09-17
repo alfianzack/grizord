@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { getBridge } from '@/lib/bridge';
+import { loadSchemeId, schemeById, subscribeScheme, xtermTheme } from '@/lib/schemes';
 
 /**
  * One xterm.js terminal bound to one session's shell.
@@ -35,8 +36,8 @@ export function TerminalPane({ sessionId }: { sessionId: string }) {
         fontSize: 12,
         cursorBlink: true,
         scrollback: 5000,
-        // Independent of the app tokens: a terminal should look like a terminal.
-        theme: { background: '#000000', foreground: '#d8d8d8', cursor: '#ff8c1a' },
+        // Independent of the Rowan theme: terminal colour is its own setting.
+        theme: xtermTheme(schemeById(loadSchemeId())),
       });
       const fit = new FitAddon();
       term.loadAddon(fit);
@@ -70,7 +71,13 @@ export function TerminalPane({ sessionId }: { sessionId: string }) {
       const ro = new ResizeObserver(applyFit);
       ro.observe(host);
 
-      cleanupTerm = () => { ro.disconnect(); term.dispose(); };
+      // Restyle in place when the scheme changes — a terminal already on screen
+      // must follow the picker, not wait for a new shell.
+      const offScheme = subscribeScheme((id) => {
+        term.options.theme = xtermTheme(schemeById(id));
+      });
+
+      cleanupTerm = () => { offScheme(); ro.disconnect(); term.dispose(); };
     })();
 
     return () => {

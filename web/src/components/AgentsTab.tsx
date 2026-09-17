@@ -37,7 +37,7 @@ export function AgentsTab({ summaries }: { summaries: SessionSummary[] }) {
 
   if (summaries.length === 0) {
     return (
-      <p className="text-sm text-[#2a1a06]">
+      <p className="text-sm text-[var(--color-on-bg)]">
         No agent sessions. Start one from{' '}
         <Link href="/sessions/new" className="underline">New session</Link>.
       </p>
@@ -47,14 +47,14 @@ export function AgentsTab({ summaries }: { summaries: SessionSummary[] }) {
   return (
     <div className="space-y-6">
       {error && (
-        <p className="rounded bg-[#0e0c0b] px-3 py-2 text-sm text-[var(--color-err)]">{error}</p>
+        <p className="rounded bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-err)]">{error}</p>
       )}
       {GROUP_ORDER.map((group) => {
         const list = grouped.get(group)!;
         if (!list.length) return null;
         return (
           <section key={group} className="bg-transparent">
-            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#2a1a06]">
+            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[var(--color-on-bg)]">
               {GROUP_TITLE[group]} ({list.length})
             </h2>
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">

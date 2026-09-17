@@ -41,7 +41,7 @@ export function TerminalsTab({
 
   if (!desktop) {
     return (
-      <p className="rounded bg-[#0e0c0b] px-3 py-2 text-sm text-[var(--color-muted)]">
+      <p className="rounded bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-muted)]">
         Shells are only available in the desktop app.
       </p>
     );
@@ -49,7 +49,7 @@ export function TerminalsTab({
 
   if (terminalIds.length === 0) {
     return (
-      <p className="text-sm text-[#2a1a06]">
+      <p className="text-sm text-[var(--color-on-bg)]">
         No terminals in this tab. Hit <strong>+ New terminal</strong> (or <kbd>Ctrl</kbd>+
         <kbd>N</kbd>) to open a shell in a folder.
       </p>
@@ -120,7 +120,7 @@ export function TerminalsTab({
                 ✕
               </button>
             </header>
-            <div className="min-h-0 flex-1 bg-black p-1">
+            <div className="min-h-0 flex-1 bg-[var(--terminal-bg)] p-1">
               <TerminalPane sessionId={id} />
             </div>
           </section>

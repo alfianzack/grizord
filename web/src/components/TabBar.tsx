@@ -26,8 +26,8 @@ export function TabBar({
             key={tab.id}
             className={`flex shrink-0 items-center gap-2 rounded-t px-3 py-1.5 text-sm ${
               active
-                ? 'bg-[#0e0c0b] text-[var(--color-text)]'
-                : 'bg-[#0e0c0b]/50 text-[var(--color-muted)]'
+                ? 'bg-[var(--color-panel)] text-[var(--color-text)]'
+                : 'bg-[var(--color-panel)]/50 text-[var(--color-muted)]'
             }`}
           >
             {renaming === tab.id ? (
@@ -78,7 +78,7 @@ export function TabBar({
         onClick={() => onAdd('terminals')}
         aria-label="new tab"
         title="New tab (Ctrl+T)"
-        className="shrink-0 rounded px-2.5 py-1.5 text-sm text-[#2a1a06] hover:bg-[#0e0c0b] hover:text-[var(--color-text)]"
+        className="shrink-0 rounded px-2.5 py-1.5 text-sm text-[var(--color-on-bg)] hover:bg-[var(--color-panel)] hover:text-[var(--color-text)]"
       >
         +
       </button>

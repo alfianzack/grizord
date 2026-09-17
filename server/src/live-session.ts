@@ -23,12 +23,24 @@ function userMessage(text: string): Record<string, unknown> {
   return { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null };
 }
 
+type PermissionResult =
+  | { behavior: 'allow'; updatedInput: Record<string, unknown> }
+  | { behavior: 'deny'; message: string };
+
+interface Park {
+  kind: 'permission' | 'question';
+  toolName: string;
+  input: Record<string, unknown>;
+  settle: (result: PermissionResult) => void;
+}
+
 export class LiveSession {
   readonly sessionId: string;
   #deps: LiveSessionDeps;
   #input = new PushQueue<unknown>();
   #handle: QueryHandle | null = null;
   #state: SessionState = 'starting';
+  #park: Park | null = null;
 
   constructor(deps: LiveSessionDeps) {
     this.#deps = deps;
@@ -51,6 +63,11 @@ export class LiveSession {
       permissionMode: agent.permissionMode,
       disallowedTools: agent.disallowedTools,
       includePartialMessages: true,
+      canUseTool: (
+        toolName: string,
+        input: Record<string, unknown>,
+        opts: { signal: AbortSignal },
+      ) => this.#parkPermission(toolName, input, opts.signal),
     };
     if (agent.systemPrompt) options.systemPrompt = agent.systemPrompt;
     if (agent.maxTurns !== null) options.maxTurns = agent.maxTurns;
@@ -68,6 +85,13 @@ export class LiveSession {
   }
 
   async stop(): Promise<void> {
+    // A parked permission MUST be settled before interrupting. Interrupting
+    // while the SDK awaits an unsettled promise wedges the session forever.
+    const park = this.#park;
+    if (park) {
+      this.#park = null;
+      park.settle({ behavior: 'deny', message: 'Session stopped by operator' });
+    }
     this.#setState('stopping');
     try {
       await this.#handle?.interrupt();
@@ -76,9 +100,62 @@ export class LiveSession {
     this.#finish('done', null);
   }
 
-  /** Placeholder until Task 9 wires the permission park. */
-  resolvePermission(_decision: 'allow' | 'deny', _message?: string): boolean {
-    return false;
+  resolvePermission(decision: 'allow' | 'deny', message = 'Denied by operator'): boolean {
+    const park = this.#park;
+    if (!park || park.kind !== 'permission') return false;
+    this.#park = null;
+    this.#record('permission_resolved', { toolName: park.toolName, decision, message });
+    park.settle(
+      decision === 'allow'
+        ? { behavior: 'allow', updatedInput: park.input }
+        : { behavior: 'deny', message },
+    );
+    this.#setState('running');
+    return true;
+  }
+
+  resolveQuestion(answers: Record<string, string>): boolean {
+    const park = this.#park;
+    if (!park || park.kind !== 'question') return false;
+    this.#park = null;
+    this.#record('question_resolved', { answers });
+    park.settle({
+      behavior: 'allow',
+      updatedInput: { questions: park.input.questions, answers },
+    });
+    this.#setState('running');
+    return true;
+  }
+
+  #parkPermission(
+    toolName: string,
+    input: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<PermissionResult> {
+    const kind = toolName === 'AskUserQuestion' ? 'question' : 'permission';
+    return new Promise<PermissionResult>((resolve) => {
+      let settled = false;
+      const settle = (result: PermissionResult) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve(result);
+      };
+      // Unpark path 2 of 3: the SDK gave up waiting.
+      function onAbort() {
+        settle({ behavior: 'deny', message: 'Aborted before the operator responded' });
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      this.#park = { kind, toolName, input, settle };
+      if (kind === 'question') {
+        this.#record('question_request', { questions: input.questions ?? [] });
+        this.#setState('awaiting_input');
+      } else {
+        this.#record('permission_request', { toolName, input });
+        this.#setState('awaiting_permission');
+      }
+    });
   }
 
   async #consume(): Promise<void> {

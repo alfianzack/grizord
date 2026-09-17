@@ -69,6 +69,29 @@ describe('ConnectionsTab', () => {
     expect(screen.getAllByTestId('terminal-pane')).toHaveLength(1);
   });
 
+  it('keeps a pane opened during this mount when a stale pty.list() resolves after it', async () => {
+    // The mount effect's pty.list() is a snapshot; it can resolve after a
+    // connect made during the same mount already added its pane. A stale
+    // snapshot that does not contain that pane must not erase it.
+    let resolveList!: (shells: Array<{
+      sessionId: string; state: string; cwd: string; label: string;
+      kind: 'local' | 'ssh'; isTerminal: boolean;
+    }>) => void;
+    pty.list.mockReturnValue(new Promise((resolve) => { resolveList = resolve; }));
+
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
+    expect(await screen.findByTestId('terminal-pane')).toHaveTextContent('ssh:1');
+
+    // The stale snapshot was taken before the connect above finished, so it
+    // does not know about ssh:1.
+    resolveList([]);
+    await waitFor(() => expect(pty.list).toHaveBeenCalled());
+
+    expect(screen.getByTestId('terminal-pane')).toHaveTextContent('ssh:1');
+    expect(screen.getAllByTestId('terminal-pane')).toHaveLength(1);
+  });
+
   it('shows a readable error when the connect fails, and opens no pane', async () => {
     ssh.connect.mockRejectedValue(new Error('authentication failed — check the username and password'));
     render(<ConnectionsTab desktop />);
@@ -120,6 +143,42 @@ describe('ConnectionsTab', () => {
     expect(ssh.create).not.toHaveBeenCalled();
   });
 
+  it('guards create against a double-click, so only one connection is made', async () => {
+    let release!: (c: Connection) => void;
+    ssh.create.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /new connection/i }));
+
+    await userEvent.type(screen.getByLabelText(/^name/i), 'prod');
+    await userEvent.type(screen.getByLabelText(/username/i), 'deploy');
+    await userEvent.type(screen.getByLabelText(/host/i), '192.168.1.9');
+
+    const save = screen.getByRole('button', { name: /^save$/i });
+    await userEvent.click(save);
+    expect(save).toBeDisabled();
+    await userEvent.click(save);
+
+    expect(ssh.create).toHaveBeenCalledTimes(1);
+    release(saved);
+  });
+
+  it('keeps the form open and reports a failed refresh instead of trusting a stale list', async () => {
+    render(<ConnectionsTab desktop />);
+    await screen.findByText('vps');
+
+    // The update itself succeeds — only the follow-up refresh fails. If the
+    // form closed anyway, the still-stale `connections` list (hasPassword:
+    // false for a connection that may just have gained one) would decide the
+    // next connect's password prompt.
+    ssh.list.mockRejectedValueOnce(new Error('list unavailable'));
+
+    await userEvent.click(await screen.findByRole('button', { name: /edit vps/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+
+    expect(await screen.findByText(/list unavailable/i)).toBeTruthy();
+    expect(screen.getByRole('form', { name: /edit connection/i })).toBeTruthy();
+  });
+
   it('edits without resending the stored password', async () => {
     render(<ConnectionsTab desktop />);
     await userEvent.click(await screen.findByRole('button', { name: /edit vps/i }));
@@ -137,6 +196,34 @@ describe('ConnectionsTab', () => {
     await userEvent.click(await screen.findByRole('button', { name: /delete vps/i }));
     await userEvent.click(await screen.findByRole('button', { name: /^delete$/i }));
     await waitFor(() => expect(ssh.remove).toHaveBeenCalledWith('c1'));
+  });
+
+  it('shows a readable error when delete fails, and leaves the confirm dialog usable', async () => {
+    ssh.remove.mockRejectedValue(new Error('server refused the delete'));
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /delete vps/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /^delete$/i }));
+
+    expect(await screen.findByText(/server refused the delete/i)).toBeTruthy();
+    // The dialog is still there and its Cancel button still works — the
+    // operator is not stranded by the failed call.
+    await userEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(screen.queryByText(/delete the connection/i)).toBeNull();
+  });
+
+  it('guards delete against a double-click, so only one remove call is made', async () => {
+    let release!: () => void;
+    ssh.remove.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /delete vps/i }));
+
+    const del = await screen.findByRole('button', { name: /^delete$/i });
+    await userEvent.click(del);
+    expect(del).toBeDisabled();
+    await userEvent.click(del);
+
+    expect(ssh.remove).toHaveBeenCalledTimes(1);
+    release();
   });
 
   it('tells a browser user that connections need the desktop app', () => {

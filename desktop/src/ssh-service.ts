@@ -32,9 +32,11 @@ export async function connectConnection(
   const conn = getConnection(deps.db, id);
   if (!conn) throw new Error(`connection not found: ${id}`);
 
-  // A typed password wins: it is what the operator just entered for a connection
-  // that has none saved. It is used for this connect and then dropped.
-  const password = typedPassword ?? revealPassword(deps.db, deps.secrets, id);
+  // The stored password wins: a typed one is only ever used when none is saved.
+  // This makes "a typed password never overrides a stored one" true by
+  // construction rather than a promise the renderer keeps — it is used for this
+  // connect and then dropped.
+  const password = revealPassword(deps.db, deps.secrets, id) ?? typedPassword;
   if (!password) {
     throw new Error(`no password for ${conn.name} — edit the connection to save one`);
   }

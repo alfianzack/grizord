@@ -116,6 +116,17 @@ describe('connectConnection', () => {
     expect(getConnection(db, c.id)?.hasPassword).toBe(false);
   });
 
+  it('never lets a typed password override one already stored', async () => {
+    const { deps, connect } = harness();
+    const c = createConnection(db, fakeSecrets(), {
+      name: 'vps', username: 'root', host: 'h', port: 22, password: 'stored-secret',
+    });
+
+    await connectConnection(deps, c.id, 'typed-attempt');
+
+    expect(connect.mock.calls[0][0].password).toBe('stored-secret');
+  });
+
   it('refuses when there is neither a stored nor a typed password', async () => {
     const { deps, connect } = harness();
     const c = createConnection(db, fakeSecrets(), {

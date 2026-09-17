@@ -20,6 +20,8 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
   const [open, setOpen] = useState<GridItem[]>([]);
   const [mode, setMode] = useState<Mode>({ kind: 'idle' });
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [typed, setTyped] = useState('');
 
@@ -35,13 +37,23 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
    * Remote shells outlive this component. Without re-adopting them, a window
    * reload leaves them running in main against the shell cap with nothing able
    * to show or close them — the same trap `reconcileTerminals` exists to avoid.
+   *
+   * Merged, not replaced: `pty.list()` is a snapshot that can resolve after a
+   * connect made during this same mount has already added its pane. Replacing
+   * `open` wholesale would let that stale snapshot erase a live pane from the
+   * UI while it keeps running in main against the shell cap — the very trap
+   * this effect exists to avoid.
    */
   useEffect(() => {
     if (!desktop) return;
     void getBridge()?.pty.list().then((shells) => {
-      setOpen(shells
-        .filter((s) => s.kind === 'ssh')
-        .map((s) => ({ id: s.sessionId, title: s.label })));
+      setOpen((prev) => {
+        const known = new Set(prev.map((i) => i.id));
+        const adopted = shells
+          .filter((s) => s.kind === 'ssh' && !known.has(s.sessionId))
+          .map((s) => ({ id: s.sessionId, title: s.label }));
+        return adopted.length === 0 ? prev : [...prev, ...adopted];
+      });
     });
   }, [desktop]);
 
@@ -71,24 +83,38 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
 
   async function save(draft: ConnectionDraft) {
     const ssh = getBridge()?.ssh;
-    if (!ssh) return;
+    if (!ssh || saving) return;
     setError(null);
+    setSaving(true);
     try {
       if (mode.kind === 'edit') await ssh.update(mode.connection.id, toInput(draft, true));
       else await ssh.create(toInput(draft, false));
-      setMode({ kind: 'idle' });
+      // Awaited before the form closes: the password-gating decision on the
+      // next connect reads `connections`, so a stale list here could route a
+      // freshly-secured connection back through the "type a password" prompt.
       await refresh();
+      setMode({ kind: 'idle' });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
     }
   }
 
   async function remove(c: Connection) {
     const ssh = getBridge()?.ssh;
-    if (!ssh) return;
-    await ssh.remove(c.id);
-    setMode({ kind: 'idle' });
-    await refresh();
+    if (!ssh || deleting) return;
+    setError(null);
+    setDeleting(true);
+    try {
+      await ssh.remove(c.id);
+      await refresh();
+      setMode({ kind: 'idle' });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDeleting(false);
+    }
   }
 
   function closePane(id: string) {
@@ -162,7 +188,7 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
         <ConnectionForm
           initial={emptyDraft()}
           isEdit={false}
-          busy={false}
+          busy={saving}
           onCancel={() => setMode({ kind: 'idle' })}
           onSubmit={(d) => void save(d)}
         />
@@ -173,7 +199,7 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
           key={mode.connection.id}
           initial={draftFrom(mode.connection)}
           isEdit
-          busy={false}
+          busy={saving}
           onCancel={() => setMode({ kind: 'idle' })}
           onSubmit={(d) => void save(d)}
         />
@@ -186,7 +212,8 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
             <button
               type="button"
               onClick={() => void remove(mode.connection)}
-              className="rounded bg-[var(--color-err)] px-3 py-1.5 text-xs font-medium text-black"
+              disabled={deleting}
+              className="rounded bg-[var(--color-err)] px-3 py-1.5 text-xs font-medium text-black disabled:opacity-50"
             >
               Delete
             </button>

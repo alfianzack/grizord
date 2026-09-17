@@ -111,6 +111,19 @@ describe('HomePage', () => {
     expect(screen.queryByText('C:/proj/api')).not.toBeInTheDocument();
   });
 
+  it('does not adopt a remote SSH shell into the Terminals tab as an orphan', async () => {
+    bridge.pty.list.mockResolvedValue([
+      { sessionId: 'term:9', state: 'live', cwd: 'C:/proj/web', isTerminal: true, kind: 'local' },
+      { sessionId: 'ssh:1', state: 'live', cwd: '', isTerminal: true, kind: 'ssh' },
+    ]);
+    render(<HomePage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('terminal-pane')).toHaveTextContent('term:9');
+    });
+    // The remote shell belongs to the Connection tab; it must not show up here.
+    expect(screen.getAllByTestId('terminal-pane')).toHaveLength(1);
+  });
+
   it('hides the New terminal action outside the desktop app', async () => {
     delete (window as { rowan?: unknown }).rowan;
     render(<HomePage />);

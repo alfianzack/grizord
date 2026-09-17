@@ -49,31 +49,31 @@ beforeEach(() => {
 describe('TerminalsTab big mode', () => {
   it('offers big mode on every tile in the default grid', () => {
     renderTab();
-    expect(screen.getAllByRole('button', { name: /^big mode$/i })).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: /^big mode for/i })).toHaveLength(3);
     expect(screen.queryByRole('button', { name: /small mode/i })).not.toBeInTheDocument();
   });
 
   it('swaps the button to small mode on the focused tile only', async () => {
     renderTab();
-    await userEvent.click(screen.getAllByRole('button', { name: /^big mode$/i })[0]);
+    await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
 
-    expect(screen.getByRole('button', { name: /small mode/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'small mode for rowan' })).toBeInTheDocument();
     // The other two keep offering big mode, so you can swap without leaving.
-    expect(screen.getAllByRole('button', { name: /^big mode$/i })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /^big mode for/i })).toHaveLength(2);
   });
 
   it('returns to the even grid when small mode is clicked', async () => {
     renderTab();
-    await userEvent.click(screen.getAllByRole('button', { name: /^big mode$/i })[0]);
+    await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
     await userEvent.click(screen.getByRole('button', { name: /small mode/i }));
 
-    expect(screen.getAllByRole('button', { name: /^big mode$/i })).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: /^big mode for/i })).toHaveLength(3);
     expect(screen.queryByRole('button', { name: /small mode/i })).not.toBeInTheDocument();
   });
 
   it('returns to the grid on Escape', async () => {
     renderTab();
-    await userEvent.click(screen.getAllByRole('button', { name: /^big mode$/i })[0]);
+    await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
     await userEvent.keyboard('{Escape}');
 
     await waitFor(() => {
@@ -86,7 +86,7 @@ describe('TerminalsTab big mode', () => {
     expect(mounts).toEqual(['t1', 't2', 't3']);
     unmounts.length = 0;
 
-    await userEvent.click(screen.getAllByRole('button', { name: /^big mode$/i })[0]);
+    await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
 
     // This is the point of keeping every tile in one grid: a remount would tear
     // down xterm and blank the pane.
@@ -96,12 +96,12 @@ describe('TerminalsTab big mode', () => {
 
   it('does not re-create any terminal when swapping which one is big', async () => {
     renderTab();
-    await userEvent.click(screen.getAllByRole('button', { name: /^big mode$/i })[0]);
+    await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
     unmounts.length = 0;
     const before = [...mounts];
 
     // Promote a sidebar terminal into the big slot.
-    await userEvent.click(screen.getAllByRole('button', { name: /^big mode$/i })[0]);
+    await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
 
     expect(unmounts).toEqual([]);
     expect(mounts).toEqual(before);
@@ -109,7 +109,7 @@ describe('TerminalsTab big mode', () => {
 
   it('keeps every terminal on screen in big mode, not just the focused one', async () => {
     renderTab();
-    await userEvent.click(screen.getAllByRole('button', { name: /^big mode$/i })[0]);
+    await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
 
     expect(screen.getByTestId('pane-t1')).toBeInTheDocument();
     expect(screen.getByTestId('pane-t2')).toBeInTheDocument();
@@ -120,7 +120,7 @@ describe('TerminalsTab big mode', () => {
     renderTab();
     expect(screen.getByRole('button', { name: /new terminal/i })).toBeInTheDocument();
 
-    await userEvent.click(screen.getAllByRole('button', { name: /^big mode$/i })[0]);
+    await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
     expect(screen.queryByRole('button', { name: /new terminal/i })).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: /small mode/i }));
@@ -129,8 +129,8 @@ describe('TerminalsTab big mode', () => {
 
   it('falls back to the grid when the focused terminal is closed', async () => {
     const { rerender } = renderTab();
-    await userEvent.click(screen.getAllByRole('button', { name: /^big mode$/i })[0]);
-    expect(screen.getByRole('button', { name: /small mode/i })).toBeInTheDocument();
+    await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
+    expect(screen.getByRole('button', { name: 'small mode for rowan' })).toBeInTheDocument();
 
     rerender(
       <TerminalsTab
@@ -145,7 +145,7 @@ describe('TerminalsTab big mode', () => {
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: /small mode/i })).not.toBeInTheDocument();
     });
-    expect(screen.getAllByRole('button', { name: /^big mode$/i })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /^big mode for/i })).toHaveLength(2);
   });
 
   it('offers no big mode outside the desktop app', () => {

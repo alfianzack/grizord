@@ -6,13 +6,6 @@ import {
   type TabState,
 } from '@/lib/tabs';
 
-function stateWith(...kinds: Array<'terminals' | 'agents'>): TabState {
-  let s = initialState();
-  // initialState already has one terminals tab; add the rest.
-  for (const k of kinds.slice(1)) s = addTab(s, k);
-  return s;
-}
-
 beforeEach(() => {
   localStorage.clear();
 });
@@ -213,6 +206,19 @@ describe('persistence', () => {
   it('falls back when the stored shape is wrong', () => {
     localStorage.setItem(TABS_KEY, JSON.stringify({ tabs: 'nope' }));
     expect(loadTabs().tabs).toHaveLength(3);
+  });
+
+  it('falls back to the default rather than using a stored tab missing promptForCwd', () => {
+    // This guard is the gate on the whole migration: if isTabState ever
+    // accepted a tab without promptForCwd, a v1 layout with no v2 key yet
+    // would parse as "already valid v2" before migrateV1 ever runs, and a
+    // real person's whole layout would be replaced with the three-tab
+    // default — silently, with no error and no second chance.
+    localStorage.setItem(TABS_KEY, JSON.stringify({
+      activeId: 'a',
+      tabs: [{ id: 'a', kind: 'terminals', title: 'Agent', terminalIds: [] }],
+    }));
+    expect(loadTabs().tabs.map((t) => t.title)).toEqual(['Agent', 'Connection', 'Terminal']);
   });
 
   it('survives storage being unavailable', () => {

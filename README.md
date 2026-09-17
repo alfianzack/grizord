@@ -65,9 +65,14 @@ username, a host, a port and a password; clicking it opens a remote shell in the
 same grid as local terminals, with the same big mode.
 
 Passwords are encrypted with Windows DPAPI (Electron's `safeStorage`) before
-they reach `rowan.db`, and are unsealed only inside the main process for the
-length of one connect. The renderer is never told a password — it sends a
-connection id and nothing else.
+they reach `rowan.db`, and are unsealed only inside the main process — never
+written back to disk, logged, or sent to the renderer, which sends a
+connection id and nothing else. The plaintext does outlive the connect
+attempt itself, though: `ssh2`'s `Client` keeps the config object it was
+given, password included, for as long as that client is open, and Rowan holds
+the client open for the life of the remote shell so closing its tile can end
+it. That is inherent to the `ssh2` library, not something worth working
+around — the password still never leaves main's process memory.
 
 Host keys are trusted on first use: the first connection to a host shows its
 fingerprint and asks. If a fingerprint later changes, the connection is refused

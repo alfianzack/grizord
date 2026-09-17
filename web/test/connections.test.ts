@@ -77,4 +77,12 @@ describe('toInput', () => {
   it('sends a typed password on edit, replacing the stored one', () => {
     expect(toInput({ ...good, password: 'new-one' }, true).password).toBe('new-one');
   });
+
+  it('never trims the password — unlike name, username, host and port, leading or trailing spaces are part of it', () => {
+    // A future "trim every field uniformly" tidy-up would silently start
+    // rejecting passwords with meaningful surrounding whitespace, and the
+    // symptom would be "authentication failed" — nobody debugs that as a
+    // client-side bug.
+    expect(toInput({ ...good, password: ' hunter2 ' }, false).password).toBe(' hunter2 ');
+  });
 });

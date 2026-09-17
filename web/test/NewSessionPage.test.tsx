@@ -75,6 +75,11 @@ describe('NewSessionPage', () => {
     await userEvent.selectOptions(screen.getByLabelText(/agent/i), 'a1');
     expect(launch).toBeDisabled();
 
+    // A whitespace-only prompt is not a real prompt: .trim() must gate this,
+    // not a bare truthiness check on the string.
+    await userEvent.type(screen.getByLabelText(/prompt/i), '   ');
+    expect(launch).toBeDisabled();
+
     await userEvent.type(screen.getByLabelText(/prompt/i), 'do the thing');
     expect(launch).not.toBeDisabled();
   });

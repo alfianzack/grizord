@@ -53,6 +53,20 @@ describe('agent routes', () => {
     expect(res.status).toBe(400);
     expect(await res.text()).toMatch(/permissionMode/i);
   });
+
+  it('409s deleting an agent that still has sessions', async () => {
+    const agentId = await createTestAgent();
+    await post('/api/sessions', { agentId, prompt: 'go' });
+    const res = await app.request(`/api/agents/${agentId}`, { method: 'DELETE' });
+    expect(res.status).toBe(409);
+    expect(await res.text()).toMatch(/sessions/i);
+  });
+
+  it('deletes an agent that has no sessions', async () => {
+    const agentId = await createTestAgent();
+    const res = await app.request(`/api/agents/${agentId}`, { method: 'DELETE' });
+    expect(res.status).toBe(204);
+  });
 });
 
 describe('session routes', () => {
@@ -158,6 +172,33 @@ describe('sse routes', () => {
     const res = await app.request('/api/stream');
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toMatch(/text\/event-stream/);
+  });
+
+  it('streams a partial message live, with no id line and no stored row', async () => {
+    const agentId = await createTestAgent();
+    const { id } = (await (await post('/api/sessions', { agentId, prompt: 'go' })).json()) as { id: string };
+    await tick();
+    const res = await app.request(`/api/sessions/${id}/stream`);
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    instances[0].emit({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'he' } },
+    });
+    let chunk = '';
+    for (let i = 0; i < 10 && !chunk.includes('content_block_delta'); i++) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      chunk += decoder.decode(value, { stream: true });
+    }
+    await reader.cancel();
+    expect(chunk).toContain('content_block_delta');
+    // No id: line, so a reconnect's Last-Event-ID cursor cannot land on a delta.
+    expect(chunk).not.toContain('id:');
+    const body = (await (await app.request(`/api/sessions/${id}`)).json()) as {
+      events: Array<{ type: string }>;
+    };
+    expect(body.events).toHaveLength(0);
   });
 
   it('replays a session stream from the after cursor', async () => {

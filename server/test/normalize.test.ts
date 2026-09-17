@@ -72,8 +72,13 @@ describe('normalize', () => {
     });
   });
 
-  it('ignores partial message events so they are never persisted', () => {
-    expect(normalize({ type: 'stream_event', event: { type: 'content_block_delta' } })).toEqual([]);
+  it('marks partial message events ephemeral: streamed live, never persisted', () => {
+    const out = normalize({ type: 'stream_event', event: { type: 'content_block_delta' } });
+    expect(out).toHaveLength(1);
+    expect(out[0].type).toBe('stream_event');
+    expect(out[0].ephemeral).toBe(true);
+    expect(out[0].payload.event).toEqual({ type: 'content_block_delta' });
+    expect(out[0].patch).toBeUndefined();
   });
 
   it('ignores unknown message types rather than throwing', () => {

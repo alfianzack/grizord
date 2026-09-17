@@ -64,6 +64,9 @@ export class Supervisor {
       cwd: row.cwd,
       resume,
       fork: Boolean(input.forkOf),
+      // Without this the map grows for the process lifetime, pinning every
+      // LiveSession ever started, and get() keeps returning ended sessions.
+      onFinish: (id) => { this.#live.delete(id); },
     });
     this.#live.set(row.id, live);
     live.start();

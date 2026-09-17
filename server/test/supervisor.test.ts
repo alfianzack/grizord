@@ -44,6 +44,15 @@ describe('Supervisor.start', () => {
     expect(sup.get(s.id)).toBeDefined();
   });
 
+  it('evicts a finished session from the live map', async () => {
+    const s = sup.start({ agentId, prompt: 'go' });
+    expect(sup.get(s.id)).toBeDefined();
+    instances[0].end();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(sup.get(s.id)).toBeUndefined();
+    expect(getSession(db, s.id)!.state).toBe('done');
+  });
+
   it('throws for an unknown agent', () => {
     expect(() => sup.start({ agentId: 'nope', prompt: 'go' })).toThrow(/agent/i);
   });

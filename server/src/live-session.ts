@@ -18,6 +18,12 @@ export interface LiveSessionDeps {
   cwd: string;
   resume?: string;
   fork?: boolean;
+  /**
+   * Called once when the session reaches a terminal state, so the Supervisor
+   * can drop its reference. Injected rather than imported to keep the
+   * dependency pointing one way.
+   */
+  onFinish?: (sessionId: string) => void;
 }
 
 function userMessage(text: string): Record<string, unknown> {
@@ -44,6 +50,7 @@ export class LiveSession {
   #input = new PushQueue<unknown>();
   #handle: QueryHandle | null = null;
   #state: SessionState = 'starting';
+  #finished = false;
   /**
    * Every outstanding canUseTool call, keyed by request id. Claude routinely
    * emits several tool_use blocks in one assistant message, so two or more
@@ -180,11 +187,11 @@ export class LiveSession {
       // park and leave the session in a state that isn't a stale "awaiting
       // decision" badge for a request that's already been denied.
       const onAbort = () => {
-        const didSettle = park.settle({
-          behavior: 'deny',
-          message: 'Aborted before the operator responded',
-        });
-        if (didSettle) this.#syncParkState();
+        const reason = 'Aborted before the operator responded';
+        if (park.settle({ behavior: 'deny', message: reason })) {
+          this.#recordUnpark(park, reason);
+          this.#syncParkState();
+        }
       };
       signal.addEventListener('abort', onAbort, { once: true });
 
@@ -198,11 +205,30 @@ export class LiveSession {
     });
   }
 
-  /** Settles every outstanding park as a deny. Returns the ones it actually settled. */
-  #settleAll(message: string): Park[] {
+  /** Settles every outstanding park as a deny and records each resolution. */
+  #settleAll(reason: string): void {
     const parks = [...this.#parks.values()];
     this.#parks.clear();
-    return parks.filter((p) => p.settle({ behavior: 'deny', message }));
+    for (const park of parks) {
+      if (park.settle({ behavior: 'deny', message: reason })) this.#recordUnpark(park, reason);
+    }
+  }
+
+  /**
+   * Closes the loop a *_request event opened. Without this a replayed
+   * transcript shows a permission card that can never be actioned, because
+   * #setState writes no event row of its own.
+   */
+  #recordUnpark(park: Park, reason: string): void {
+    if (park.kind === 'question') {
+      this.#record('question_resolved', {
+        requestId: park.id, decision: 'deny', reason, answers: null,
+      });
+    } else {
+      this.#record('permission_resolved', {
+        requestId: park.id, toolName: park.toolName, decision: 'deny', message: reason, reason,
+      });
+    }
   }
 
   /**
@@ -223,6 +249,10 @@ export class LiveSession {
     try {
       for await (const msg of this.#handle!) {
         for (const ev of normalize(msg)) {
+          if (ev.ephemeral) {
+            this.#publishEphemeral(ev.type, ev.payload);
+            continue;
+          }
           if (ev.patch) patchSession(this.#deps.db, this.sessionId, ev.patch);
           if (ev.activity !== undefined) {
             patchSession(this.#deps.db, this.sessionId, { currentActivity: ev.activity });
@@ -236,6 +266,15 @@ export class LiveSession {
     } catch (err) {
       this.#finish('error', err instanceof Error ? err.message : String(err));
     }
+  }
+
+  /**
+   * Live-stream only: no event row, no seq, no summary churn. seq 0 marks it as
+   * outside the durable sequence so the SSE layer never emits it as an id and a
+   * reconnecting client's cursor stays correct.
+   */
+  #publishEphemeral(type: RowanEventType, payload: Record<string, unknown>): void {
+    this.#deps.bus.publishEvent(this.sessionId, { seq: 0, ts: Date.now(), type, payload });
   }
 
   #record(type: RowanEventType, payload: Record<string, unknown>): void {
@@ -262,6 +301,8 @@ export class LiveSession {
       state, endedAt: Date.now(), errorText, currentActivity: null,
     });
     this.#record('state', { state, errorText });
+    // The Supervisor holds this object in a Map; tell it to let go.
+    this.#deps.onFinish?.(this.sessionId);
   }
 
   #publishSummary(): void {

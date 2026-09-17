@@ -38,7 +38,19 @@ export function agentRoutes(db: Database): Hono {
   });
 
   app.delete('/:id', (c) => {
-    deleteAgent(db, c.req.param('id'));
+    try {
+      deleteAgent(db, c.req.param('id'));
+    } catch (err) {
+      // session.agent_id references agent(id) and foreign_keys is ON, so an
+      // agent with history cannot be deleted. That is a conflict, not a crash.
+      if ((err as { code?: string }).code === 'SQLITE_CONSTRAINT_FOREIGNKEY') {
+        return c.text(
+          'agent still has sessions; delete those sessions first or keep the agent',
+          409,
+        );
+      }
+      throw err;
+    }
     return c.body(null, 204);
   });
 

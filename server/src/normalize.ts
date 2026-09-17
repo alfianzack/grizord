@@ -13,6 +13,12 @@ export interface NormalizedEvent {
   payload: Record<string, unknown>;
   activity?: string | null;
   patch?: SessionPatch;
+  /**
+   * Publish to the live per-session stream but never write an event row.
+   * Partial messages are ruinous for a SQLite table and valuable for watching
+   * output appear, so they are live-only (spec: Event model and transport).
+   */
+  ephemeral?: boolean;
 }
 
 /** A one-line human description of a tool call, for the dashboard's activity column. */
@@ -92,6 +98,14 @@ export function normalize(msg: unknown): NormalizedEvent[] {
     }];
   }
 
-  // stream_event (partial messages) and anything the SDK adds later are ignored.
+  if (m.type === 'stream_event') {
+    return [{
+      type: 'stream_event',
+      payload: { event: m.event ?? null, parentToolUseId: m.parent_tool_use_id ?? null },
+      ephemeral: true,
+    }];
+  }
+
+  // Anything the SDK adds later is ignored rather than guessed at.
   return [];
 }

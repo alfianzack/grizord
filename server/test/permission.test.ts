@@ -138,8 +138,10 @@ describe('permission park', () => {
     await tick();
 
     const eventsAfter = listEvents(db, sessionId, 0);
+    // The abort itself already recorded its deny resolution; the point here is
+    // that the operator's late call added nothing on top of it.
     expect(eventsAfter).toEqual(eventsBefore);
-    expect(eventsAfter.map((e) => e.type)).not.toContain('permission_resolved');
+    expect(eventsAfter.filter((e) => e.type === 'permission_resolved')).toHaveLength(1);
     expect(getSession(db, sessionId)!.state).toBe(stateBefore);
   });
 
@@ -151,6 +153,44 @@ describe('permission park', () => {
     await expect(pending).resolves.toMatchObject({ behavior: 'deny' });
     expect(live.resolvePermission(requestIds()[0], 'allow')).toBe(false);
     expect(getSession(db, sessionId)!.state).toBe('error');
+  });
+});
+
+describe('unpark paths leave no dangling request in the transcript', () => {
+  it('records a deny resolution when the abort signal fires', async () => {
+    const controller = new AbortController();
+    const fn = instances[0].options.canUseTool as CanUseTool;
+    const pending = fn('Bash', { command: 'sleep 1' }, { signal: controller.signal });
+    await tick();
+    controller.abort();
+    await pending;
+    await tick();
+    const resolved = listEvents(db, sessionId, 0).filter((e) => e.type === 'permission_resolved');
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0].payload).toMatchObject({ decision: 'deny', requestId: requestIds()[0] });
+    expect(String(resolved[0].payload.reason)).toMatch(/abort/i);
+  });
+
+  it('records a deny resolution for each park the session ends on', async () => {
+    void callCanUseTool('Bash', { command: 'first' });
+    void callCanUseTool('AskUserQuestion', { questions: [] });
+    await tick();
+    instances[0].fail(new Error('sdk exploded'));
+    await tick();
+    const types = listEvents(db, sessionId, 0).map((e) => e.type);
+    expect(types).toContain('permission_resolved');
+    expect(types).toContain('question_resolved');
+  });
+
+  it('records a deny resolution when the operator stops the session', async () => {
+    void callCanUseTool();
+    await tick();
+    await live.stop();
+    await tick();
+    const resolved = listEvents(db, sessionId, 0).filter((e) => e.type === 'permission_resolved');
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0].payload).toMatchObject({ decision: 'deny' });
+    expect(String(resolved[0].payload.reason)).toMatch(/stopped/i);
   });
 });
 

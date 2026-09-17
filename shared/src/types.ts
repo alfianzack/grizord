@@ -21,7 +21,12 @@ export type RowanEventType =
   | 'question_resolved'
   | 'turn_result'
   | 'state'
-  | 'error';
+  | 'error'
+  /**
+   * Token-level deltas from includePartialMessages. Live-stream only: these are
+   * never written to the event table and never appear in a replay.
+   */
+  | 'stream_event';
 
 export interface RowanEvent {
   seq: number;

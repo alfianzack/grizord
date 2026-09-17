@@ -52,6 +52,12 @@ export function streamRoutes(db: Database, bus: Bus): Hono {
           controller.enqueue(encoder.encode(frame(e.seq, e)));
         }
         const off = bus.onEvent(id, (e: RowanEvent) => {
+          // Partial messages are live-only: never persisted, so never replayed
+          // and never carrying an id that a Last-Event-ID cursor could land on.
+          if (e.type === 'stream_event') {
+            controller.enqueue(encoder.encode(frame(null, e)));
+            return;
+          }
           if (e.seq <= after) return;
           controller.enqueue(encoder.encode(frame(e.seq, e)));
         });

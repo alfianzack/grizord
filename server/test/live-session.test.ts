@@ -132,6 +132,32 @@ describe('LiveSession consume loop', () => {
   });
 });
 
+describe('LiveSession partial messages', () => {
+  it('publishes a stream_event to the live bus without appending an event row', async () => {
+    const seen: string[] = [];
+    bus.onEvent(sessionId, (e) => seen.push(e.type));
+    live.start();
+    instances[0].emit({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'he' } },
+    });
+    await tick();
+    expect(seen).toContain('stream_event');
+    const rows = listEvents(db, sessionId, 0);
+    expect(rows.map((e) => e.type)).not.toContain('stream_event');
+    expect(rows).toHaveLength(0);
+  });
+
+  it('gives a partial message no sequence number of its own', async () => {
+    const seen: number[] = [];
+    bus.onEvent(sessionId, (e) => { if (e.type === 'stream_event') seen.push(e.seq); });
+    live.start();
+    instances[0].emit({ type: 'stream_event', event: { type: 'content_block_delta' } });
+    await tick();
+    expect(seen).toEqual([0]);
+  });
+});
+
 describe('LiveSession controls', () => {
   it('queues a follow-up message into the prompt iterable', async () => {
     live.start();
@@ -142,6 +168,20 @@ describe('LiveSession controls', () => {
       type: 'user',
       message: { role: 'user', content: 'use jest instead' },
     });
+  });
+
+  it('tells the supervisor to drop it when it finishes', async () => {
+    const dropped: string[] = [];
+    const fake = makeFakeQueryFn();
+    const s2 = new LiveSession({
+      db, bus, queryFn: fake.queryFn, sessionId, agent, prompt: 'p', cwd: '/proj',
+      onFinish: (id) => dropped.push(id),
+    });
+    s2.start();
+    await tick();
+    fake.instances[0].end();
+    await tick();
+    expect(dropped).toEqual([sessionId]);
   });
 
   it('interrupts and closes on stop', async () => {

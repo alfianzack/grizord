@@ -111,3 +111,36 @@ export interface SessionSummary {
   parentSessionId: string | null;
   pendingRequest: PendingRequest | null;
 }
+
+/**
+ * A saved SSH connection as the renderer sees it.
+ *
+ * There is deliberately no password field: the secret lives sealed in the
+ * database and is unsealed only inside the main process, for the length of one
+ * connect. Whether one exists at all is the most the renderer is told.
+ */
+export interface Connection {
+  id: string;
+  name: string;
+  username: string;
+  host: string;
+  port: number;
+  hasPassword: boolean;
+  /** The trusted host key fingerprint, or null before the first connect. */
+  hostKeyFp: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ConnectionInput {
+  name: string;
+  username: string;
+  host: string;
+  port: number;
+  /**
+   * On create: the password to seal, or omitted for none.
+   * On update: omitted keeps the stored password; '' clears it; a string
+   * replaces it. There is no way to read the current one back.
+   */
+  password?: string;
+}

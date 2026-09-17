@@ -14,10 +14,11 @@ export function TabBar({
   onAdd: (kind: TabKind) => void;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
 
   return (
-    <div className="flex items-center gap-1 overflow-x-auto">
+    // No overflow-x-auto here: it creates a clipping context, which silently
+    // swallowed the dropdown that used to live under "+". Tabs wrap instead.
+    <div className="flex flex-wrap items-center gap-1">
       {tabs.map((tab) => {
         const active = tab.id === activeId;
         return (
@@ -71,30 +72,23 @@ export function TabBar({
         );
       })}
 
-      <div className="relative shrink-0">
-        <button
-          type="button"
-          onClick={() => setMenuOpen((o) => !o)}
-          aria-label="new tab"
-          className="rounded px-2 py-1 text-sm text-[#2a1a06] hover:bg-[#0e0c0b] hover:text-[var(--color-text)]"
-        >
-          +
-        </button>
-        {menuOpen && (
-          <div className="absolute left-0 top-full z-10 mt-1 w-40 rounded border border-[var(--color-border)] bg-[#0e0c0b] py-1 text-sm">
-            {(['terminals', 'agents'] as TabKind[]).map((kind) => (
-              <button
-                key={kind}
-                type="button"
-                onClick={() => { onAdd(kind); setMenuOpen(false); }}
-                className="block w-full px-3 py-1.5 text-left hover:bg-white/5"
-              >
-                {kind === 'terminals' ? 'Terminals' : 'Agents'}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      {/* One click, one new tab. Each tab holds as many terminals as you like. */}
+      <button
+        type="button"
+        onClick={() => onAdd('terminals')}
+        aria-label="new tab"
+        title="New tab (Ctrl+T)"
+        className="shrink-0 rounded px-2.5 py-1.5 text-sm text-[#2a1a06] hover:bg-[#0e0c0b] hover:text-[var(--color-text)]"
+      >
+        +
+      </button>
+      <button
+        type="button"
+        onClick={() => onAdd('agents')}
+        className="shrink-0 rounded px-2 py-1.5 text-xs text-[#5c3a0d] hover:bg-[#0e0c0b] hover:text-[var(--color-text)]"
+      >
+        + agents
+      </button>
     </div>
   );
 }

@@ -137,4 +137,42 @@ describe('HomePage', () => {
       expect(screen.getAllByRole('button', { name: /^Terminals/ }).length).toBe(before + 1);
     });
   });
+
+  it('adds a tab when + is clicked, with no menu to get clipped', async () => {
+    render(<HomePage />);
+    const before = (await screen.findAllByRole('button', { name: /^Terminals/ })).length;
+
+    await userEvent.click(screen.getByRole('button', { name: /new tab/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /^Terminals/ }).length).toBe(before + 1);
+    });
+  });
+
+  it('keeps each tab holding its own terminals', async () => {
+    bridge.pty.createTerminal
+      .mockResolvedValueOnce({ terminalId: 'term:a', cwd: 'C:/proj/one' })
+      .mockResolvedValueOnce({ terminalId: 'term:b', cwd: 'C:/proj/two' });
+
+    render(<HomePage />);
+    // Two terminals in the first tab.
+    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
+    await screen.findByText('one');
+    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
+    await screen.findByText('two');
+
+    // A second tab starts empty — the first tab's terminals stay with it.
+    await userEvent.click(screen.getByRole('button', { name: /new tab/i }));
+    await waitFor(() => {
+      expect(screen.queryByText('one')).not.toBeInTheDocument();
+      expect(screen.queryByText('two')).not.toBeInTheDocument();
+    });
+
+    // Back to the first tab: both are still there.
+    await userEvent.click(screen.getAllByRole('button', { name: /^Terminals/ })[0]);
+    await waitFor(() => {
+      expect(screen.getByText('one')).toBeInTheDocument();
+      expect(screen.getByText('two')).toBeInTheDocument();
+    });
+  });
 });

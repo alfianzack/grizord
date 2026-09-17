@@ -12,6 +12,9 @@
     "dev": "npm run dev --workspace server & npm run dev --workspace web",
     "dev:server": "npm run dev --workspace server",
     "dev:web": "npm run dev --workspace web",
-    "test": "npm test --workspace server && npm test --workspace web"
+    "test": "npm run abi:node && npm test --workspace server && npm test --workspace web && npm test --workspace desktop",
+    "abi:node": "node scripts/abi.mjs node",
+    "abi:electron": "node scripts/abi.mjs electron",
+    "desktop": "npm run abi:electron && npm run build --workspace web && npm run build --workspace desktop && electron desktop"
   }
 }

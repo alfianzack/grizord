@@ -9,3 +9,6 @@ dist/
 next-env.d.ts
 *.db-shm
 *.db-wal
+.abi/
+web/out/
+desktop/dist/

@@ -21,6 +21,11 @@ export interface RowanBridge {
       onExit: (code: number) => void,
     ): () => void;
   };
+  data: {
+    call(op: string, ...args: unknown[]): Promise<unknown>;
+    onSummary(cb: (summary: unknown) => void): () => void;
+    onSessionEvent(sessionId: string, cb: (event: unknown) => void): () => void;
+  };
   app: {
     pickFolder(): Promise<string | null>;
     openInOS(cwd: string): Promise<void>;

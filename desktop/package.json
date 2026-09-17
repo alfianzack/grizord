@@ -2,15 +2,16 @@
   "name": "@rowan/desktop",
   "version": "0.0.0",
   "private": true,
-  "main": "dist/main.js",
+  "main": "dist/main.mjs",
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build": "tsc",
+    "build": "node build.mjs",
     "start": "npm run build && electron ."
   },
   "dependencies": {
     "@rowan/shared": "*",
+    "esbuild": "^0.24.2",
     "node-pty": "^1.0.0"
   },
   "devDependencies": {

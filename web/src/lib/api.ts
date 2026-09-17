@@ -1,6 +1,7 @@
 import type {
   Agent, NewAgent, RowanEvent, Session, SessionSummary,
 } from '@rowan/shared';
+import { getBridge } from './bridge';
 
 export const API_BASE =
   process.env.NEXT_PUBLIC_ROWAN_API ?? 'http://localhost:8787';
@@ -12,7 +13,21 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/**
+ * Two transports, one surface. Inside the desktop app the bridge is present and
+ * everything goes over IPC to the in-process supervisor; in a browser it falls
+ * back to HTTP. Callers never know which — they only see `ApiError.status`, and
+ * main maps its errors onto the same statuses the routes return.
+ */
+async function viaBridge<T>(op: string, args: unknown[]): Promise<T> {
+  const result = (await getBridge()!.data.call(op, ...args)) as
+    | { ok: true; value: T }
+    | { ok: false; status: number; message: string };
+  if (!result.ok) throw new ApiError(result.status, result.message);
+  return result.value;
+}
+
+async function viaHttp<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: init?.body ? { 'content-type': 'application/json' } : undefined,
@@ -22,30 +37,56 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+function call<T>(op: string, args: unknown[], http: () => Promise<T>): Promise<T> {
+  return getBridge() ? viaBridge<T>(op, args) : http();
+}
+
 const post = (path: string, body: unknown) =>
-  request<void>(path, { method: 'POST', body: JSON.stringify(body) });
+  viaHttp<void>(path, { method: 'POST', body: JSON.stringify(body) });
 
 export const api = {
-  listAgents: () => request<Agent[]>('/api/agents'),
-  createAgent: (input: NewAgent) =>
-    request<Agent>('/api/agents', { method: 'POST', body: JSON.stringify(input) }),
-  updateAgent: (id: string, input: NewAgent) =>
-    request<Agent>(`/api/agents/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
-  deleteAgent: (id: string) =>
-    request<void>(`/api/agents/${id}`, { method: 'DELETE' }),
+  listAgents: () =>
+    call<Agent[]>('listAgents', [], () => viaHttp('/api/agents')),
 
-  listSessions: () => request<SessionSummary[]>('/api/sessions'),
+  createAgent: (input: NewAgent) =>
+    call<Agent>('createAgent', [input], () =>
+      viaHttp('/api/agents', { method: 'POST', body: JSON.stringify(input) })),
+
+  updateAgent: (id: string, input: NewAgent) =>
+    call<Agent>('updateAgent', [id, input], () =>
+      viaHttp(`/api/agents/${id}`, { method: 'PUT', body: JSON.stringify(input) })),
+
+  deleteAgent: (id: string) =>
+    call<void>('deleteAgent', [id], () =>
+      viaHttp(`/api/agents/${id}`, { method: 'DELETE' })),
+
+  listSessions: () =>
+    call<SessionSummary[]>('listSessions', [], () => viaHttp('/api/sessions')),
+
   getSession: (id: string) =>
-    request<{ session: Session; events: RowanEvent[] }>(`/api/sessions/${id}`),
+    call<{ session: Session; events: RowanEvent[] }>('getSession', [id], () =>
+      viaHttp(`/api/sessions/${id}`)),
+
   startSession: (input: {
     agentId: string; prompt: string; cwd?: string; resumeOf?: string; forkOf?: string;
-  }) => request<Session>('/api/sessions', { method: 'POST', body: JSON.stringify(input) }),
+  }) =>
+    call<Session>('startSession', [input], () =>
+      viaHttp('/api/sessions', { method: 'POST', body: JSON.stringify(input) })),
 
-  say: (id: string, text: string) => post(`/api/sessions/${id}/say`, { text }),
-  stop: (id: string) => request<void>(`/api/sessions/${id}/stop`, { method: 'POST' }),
+  say: (id: string, text: string) =>
+    call<void>('say', [id, text], () => post(`/api/sessions/${id}/say`, { text })),
+
+  stop: (id: string) =>
+    call<void>('stop', [id], () =>
+      viaHttp(`/api/sessions/${id}/stop`, { method: 'POST' })),
+
   decidePermission: (
     id: string, requestId: string, decision: 'allow' | 'deny', message?: string,
-  ) => post(`/api/sessions/${id}/permission`, { requestId, decision, message }),
+  ) =>
+    call<void>('decidePermission', [id, requestId, decision, message], () =>
+      post(`/api/sessions/${id}/permission`, { requestId, decision, message })),
+
   answerQuestion: (id: string, requestId: string, answers: Record<string, string>) =>
-    post(`/api/sessions/${id}/question`, { requestId, answers }),
+    call<void>('answerQuestion', [id, requestId, answers], () =>
+      post(`/api/sessions/${id}/question`, { requestId, answers })),
 };

@@ -1,10 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { CHANNELS } from './channels.js';
+import { CHANNELS, type DataOp } from './channels.js';
 
 /**
- * The entire surface the renderer gets. Note what is absent: no command, no
- * shell, no directory. The renderer names a SESSION and main resolves the rest,
- * so a renderer bug cannot become arbitrary process spawning.
+ * The entire surface the renderer gets.
+ *
+ * Two deliberate limits. The pty side names a SESSION, never a directory or a
+ * program — main resolves the rest, so a renderer bug cannot become arbitrary
+ * process spawning. The data side goes through one `call` channel with a closed
+ * set of operation names, so adding a channel is a deliberate act rather than a
+ * side effect of adding a feature.
  */
 const api = {
   pty: {
@@ -45,6 +49,31 @@ const api = {
       };
     },
   },
+
+  data: {
+    /** Rejects with the backend's message, which the UI maps like an HTTP error. */
+    call: (op: DataOp, ...args: unknown[]): Promise<unknown> =>
+      ipcRenderer.invoke(CHANNELS.call, op, ...args),
+
+    /** Replaces the dashboard SSE stream. */
+    onSummary(cb: (summary: unknown) => void): () => void {
+      const fn = (_e: unknown, s: unknown) => cb(s);
+      ipcRenderer.on(CHANNELS.summary, fn);
+      void ipcRenderer.invoke(CHANNELS.subSummaries);
+      return () => { ipcRenderer.removeListener(CHANNELS.summary, fn); };
+    },
+
+    /** Replaces the per-session SSE stream, replay included. */
+    onSessionEvent(sessionId: string, cb: (event: unknown) => void): () => void {
+      const fn = (_e: unknown, id: string, ev: unknown) => {
+        if (id === sessionId) cb(ev);
+      };
+      ipcRenderer.on(CHANNELS.sessionEvent, fn);
+      void ipcRenderer.invoke(CHANNELS.subSession, sessionId);
+      return () => { ipcRenderer.removeListener(CHANNELS.sessionEvent, fn); };
+    },
+  },
+
   app: {
     pickFolder: (): Promise<string | null> => ipcRenderer.invoke(CHANNELS.pickFolder),
     openInOS: (cwd: string): Promise<void> => ipcRenderer.invoke(CHANNELS.openInOS, cwd),

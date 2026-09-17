@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { SessionSummary } from '@rowan/shared';
 import { API_BASE, api } from './api';
+import { getBridge } from './bridge';
 
 export function applySummary(
   prev: Map<string, SessionSummary>, s: SessionSummary,
@@ -37,6 +38,16 @@ export function useDashboardStream(): {
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
+    const bridge = getBridge();
+    if (bridge) {
+      // Desktop: the supervisor is in this process. main sends a snapshot first,
+      // then live updates — the same contract the SSE endpoint had.
+      setConnected(true);
+      return bridge.data.onSummary((s: unknown) => {
+        setById((prev) => applySummary(prev, s as SessionSummary));
+      });
+    }
+
     const es = new EventSource(`${API_BASE}/api/stream`);
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);

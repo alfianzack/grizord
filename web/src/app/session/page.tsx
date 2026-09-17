@@ -1,7 +1,7 @@
 'use client';
 
-import { use, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '@/lib/api';
 import { useSessionStream } from '@/lib/useSessionStream';
@@ -12,8 +12,12 @@ import { QuestionCard } from '@/components/QuestionCard';
 import { StateDot } from '@/components/StateDot';
 import { stateLabel } from '@/lib/format';
 
-export default function SessionPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
+/**
+ * The session id is a query parameter rather than a route segment: a static
+ * export cannot enumerate session ids, and the desktop app loads the UI from
+ * disk with no server to render a dynamic route.
+ */
+function SessionView({ id }: { id: string }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -77,7 +81,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
               const s = await api.startSession({
                 agentId: summary.agentId, prompt: 'Continue.', forkOf: id,
               });
-              router.push(`/sessions/${s.id}`);
+              router.push(`/session?id=${s.id}`);
             })}
             className="rounded border border-[var(--color-border)] px-3 py-1.5 disabled:opacity-40"
           >
@@ -91,7 +95,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
               const s = await api.startSession({
                 agentId: summary.agentId, prompt: 'Continue.', resumeOf: id,
               });
-              router.push(`/sessions/${s.id}`);
+              router.push(`/session?id=${s.id}`);
             })}
             className="rounded border border-[var(--color-border)] px-3 py-1.5 disabled:opacity-40"
           >
@@ -135,4 +139,18 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
       />
     </div>
   );
+}
+
+export default function SessionPage() {
+  return (
+    <Suspense fallback={<p className="text-sm text-[var(--color-muted)]">loading…</p>}>
+      <SessionParams />
+    </Suspense>
+  );
+}
+
+function SessionParams() {
+  const id = useSearchParams().get('id');
+  if (!id) return <p className="text-sm text-[var(--color-err)]">No session id.</p>;
+  return <SessionView id={id} />;
 }

@@ -13,6 +13,9 @@ const { listSessions, startSession } = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
+  // The session id moved from a route segment to a query parameter when the UI
+  // became a static export the desktop app loads from disk.
+  useSearchParams: () => new URLSearchParams('id=s1'),
 }));
 
 vi.mock('@/lib/useSessionStream', () => ({
@@ -24,7 +27,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: { ...actual.api, listSessions, startSession } };
 });
 
-import SessionPage from '@/app/sessions/[id]/page';
+import SessionPage from '@/app/session/page';
 
 function summaryFor(overrides: Partial<SessionSummary>): SessionSummary {
   return {
@@ -41,14 +44,14 @@ function summaryFor(overrides: Partial<SessionSummary>): SessionSummary {
 async function renderPage() {
   const client = new QueryClient();
   let utils!: ReturnType<typeof render>;
-  // The page suspends on `use(params)` during its first render, so the
+  // The page suspends while reading its search params, so the
   // initial mount itself — not just a later flush — must happen inside an
   // awaited act() call.
   await act(async () => {
     utils = render(
       <QueryClientProvider client={client}>
         <Suspense fallback="loading…">
-          <SessionPage params={Promise.resolve({ id: 's1' })} />
+          <SessionPage />
         </Suspense>
       </QueryClientProvider>,
     );

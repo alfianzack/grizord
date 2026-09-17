@@ -1,0 +1,167 @@
+/**
+ * The session supervisor, running inside Electron main.
+ *
+ * This replaces the Hono HTTP layer for the desktop app: the same repositories
+ * and the same Supervisor, exposed as plain methods for IPC instead of routes.
+ * The HTTP server still exists for browser use; neither wraps the other, so the
+ * one thing to watch is that both keep calling `summariesWithPending` rather
+ * than growing their own copy — that drift is what broke the dashboard once.
+ */
+import type { Database } from 'better-sqlite3';
+import type {
+  Agent, NewAgent, RowanEvent, Session, SessionSummary,
+} from '@rowan/shared';
+import { openDb } from '../../server/src/db/index.ts';
+import {
+  createAgent, listAgents, getAgent, updateAgent, deleteAgent,
+} from '../../server/src/db/agents.ts';
+import { getSession } from '../../server/src/db/sessions.ts';
+import { listEvents } from '../../server/src/db/events.ts';
+import { summariesWithPending } from '../../server/src/summaries.ts';
+import { Supervisor, type StartInput } from '../../server/src/supervisor.ts';
+import { Bus } from '../../server/src/bus.ts';
+import { realQuery } from '../../server/src/sdk.ts';
+
+const ALLOWED_MODES = ['default', 'plan'];
+
+export class Backend {
+  readonly db: Database;
+  readonly bus: Bus;
+  readonly supervisor: Supervisor;
+
+  constructor(dbPath: string) {
+    this.db = openDb(dbPath);
+    this.bus = new Bus();
+    this.supervisor = new Supervisor(this.db, this.bus, realQuery);
+  }
+
+  /** Sessions left live by a previous run belong to a process that is gone. */
+  recover(): number {
+    return this.supervisor.recoverStaleSessions();
+  }
+
+  // ---- agents -------------------------------------------------------------
+
+  listAgents(): Agent[] { return listAgents(this.db); }
+
+  createAgent(input: NewAgent): Agent {
+    this.#validateAgent(input);
+    return createAgent(this.db, input);
+  }
+
+  updateAgent(id: string, input: NewAgent): Agent {
+    if (!getAgent(this.db, id)) throw new Error('not found');
+    this.#validateAgent(input);
+    return updateAgent(this.db, id, input);
+  }
+
+  deleteAgent(id: string): void {
+    try {
+      deleteAgent(this.db, id);
+    } catch (err) {
+      if (String(err).includes('FOREIGN KEY')) {
+        throw new Error('That agent has sessions, so it cannot be deleted.');
+      }
+      throw err;
+    }
+  }
+
+  // ---- sessions -----------------------------------------------------------
+
+  listSessions(): SessionSummary[] {
+    return summariesWithPending(this.db, this.supervisor);
+  }
+
+  getSession(id: string): { session: Session; events: RowanEvent[] } {
+    const session = getSession(this.db, id);
+    if (!session) throw new Error('not found');
+    return { session, events: listEvents(this.db, id, 0) };
+  }
+
+  startSession(input: StartInput): Session {
+    if (!input?.agentId) throw new Error('agentId is required');
+    if (!input?.prompt) throw new Error('prompt is required');
+    return this.supervisor.start(input);
+  }
+
+  // ---- controls -----------------------------------------------------------
+
+  say(sessionId: string, text: string): void {
+    const live = this.#live(sessionId);
+    if (!text) throw new Error('text is required');
+    if (!live.say(text)) throw new Error('session has already ended');
+  }
+
+  async stop(sessionId: string): Promise<void> {
+    await this.#live(sessionId).stop();
+  }
+
+  decidePermission(
+    sessionId: string, requestId: string, decision: 'allow' | 'deny', message?: string,
+  ): void {
+    if (!requestId) throw new Error('requestId is required');
+    if (decision !== 'allow' && decision !== 'deny') {
+      throw new Error('decision must be allow or deny');
+    }
+    if (!this.#live(sessionId).resolvePermission(requestId, decision, message)) {
+      throw new Error(`no permission request ${requestId} is parked on this session`);
+    }
+  }
+
+  answerQuestion(sessionId: string, requestId: string, answers: Record<string, string>): void {
+    if (!requestId) throw new Error('requestId is required');
+    if (!answers) throw new Error('answers is required');
+    if (!this.#live(sessionId).resolveQuestion(requestId, answers)) {
+      throw new Error(`no question ${requestId} is parked on this session`);
+    }
+  }
+
+  // ---- streams ------------------------------------------------------------
+
+  onSummary(cb: (s: SessionSummary) => void): () => void {
+    return this.bus.onSummary(cb);
+  }
+
+  onSessionEvent(sessionId: string, cb: (e: RowanEvent) => void): () => void {
+    return this.bus.onEvent(sessionId, cb);
+  }
+
+  /** Replay for a client attaching mid-session, matching the SSE `after` cursor. */
+  eventsAfter(sessionId: string, afterSeq: number): RowanEvent[] {
+    return listEvents(this.db, sessionId, afterSeq);
+  }
+
+  async dispose(): Promise<void> {
+    await this.supervisor.stopAll();
+    this.db.close();
+  }
+
+  #live(sessionId: string) {
+    const live = this.supervisor.get(sessionId);
+    if (!live || live.ended) {
+      throw new Error(
+        getSession(this.db, sessionId) ? 'session has already ended' : 'not found',
+      );
+    }
+    return live;
+  }
+
+  /**
+   * acceptEdits and bypassPermissions auto-approve tool calls before canUseTool
+   * is consulted, which silently removes every permission prompt. The HTTP layer
+   * rejects them too; this is not a duplicate check to delete, it is the same
+   * guard on a second entry point.
+   */
+  #validateAgent(input: NewAgent): void {
+    if (!input?.name) throw new Error('name is required');
+    if (!input?.cwd) throw new Error('cwd is required');
+    if (!input?.model) throw new Error('model is required');
+    if (!ALLOWED_MODES.includes(input.permissionMode)) {
+      throw new Error(
+        `permissionMode must be one of ${ALLOWED_MODES.join(', ')}: ` +
+        'acceptEdits and bypassPermissions auto-approve tool calls and suppress permission cards',
+      );
+    }
+    if (!Array.isArray(input.disallowedTools)) throw new Error('disallowedTools must be an array');
+  }
+}

@@ -28,7 +28,7 @@ export default function NewSessionPage() {
       const s = await api.startSession({
         agentId, prompt, cwd: cwd.trim() || undefined,
       });
-      router.push(`/sessions/${s.id}`);
+      router.push(`/session?id=${s.id}`);
     } catch (e) {
       setError(String(e));
       setLaunching(false);

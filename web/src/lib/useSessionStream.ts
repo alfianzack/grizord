@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RowanEvent } from '@rowan/shared';
 import { API_BASE } from './api';
+import { getBridge } from './bridge';
 
 /** Pull the text out of an Anthropic content_block_delta, if that is what this is. */
 function deltaText(payload: Record<string, unknown>): string {
@@ -33,6 +34,23 @@ export function useSessionStream(sessionId: string): {
     seen.current = new Set();
     setEvents([]);
     setLiveText('');
+
+    const bridge = getBridge();
+    if (bridge) {
+      setConnected(true);
+      return bridge.data.onSessionEvent(sessionId, (raw) => {
+        const ev = raw as RowanEvent;
+        if (ev.type === 'stream_event') {
+          const text = deltaText(ev.payload);
+          if (text) setLiveText((prev) => prev + text);
+          return;
+        }
+        if (seen.current.has(ev.seq)) return;
+        seen.current.add(ev.seq);
+        setLiveText('');
+        setEvents((prev) => [...prev, ev].sort((a, b) => a.seq - b.seq));
+      });
+    }
 
     const es = new EventSource(`${API_BASE}/api/sessions/${sessionId}/stream`);
     es.onopen = () => setConnected(true);

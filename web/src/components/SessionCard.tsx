@@ -31,7 +31,7 @@ export function SessionCard({
     <article className="rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-4">
       <header className="flex items-center gap-2">
         <StateDot state={summary.state} />
-        <Link href={`/sessions/${summary.id}`} className="font-medium hover:underline">
+        <Link href={`/session?id=${summary.id}`} className="font-medium hover:underline">
           {summary.agentName}
         </Link>
         {summary.origin !== 'new' && (

@@ -103,7 +103,7 @@ export default function GridPage() {
               >
                 <header className="flex shrink-0 items-center gap-2 border-b border-[var(--color-border)] px-3 py-2 text-sm">
                   <StateDot state={s.state} />
-                  <Link href={`/sessions/${s.id}`} className="font-medium hover:underline">
+                  <Link href={`/session?id=${s.id}`} className="font-medium hover:underline">
                     {s.agentName}
                   </Link>
                   <span className="truncate text-xs text-[var(--color-muted)]">

@@ -31,7 +31,8 @@ interface Park {
   kind: 'permission' | 'question';
   toolName: string;
   input: Record<string, unknown>;
-  settle: (result: PermissionResult) => void;
+  /** Returns true if this call actually settled the park, false if it was already settled. */
+  settle: (result: PermissionResult) => boolean;
 }
 
 export class LiveSession {
@@ -87,11 +88,9 @@ export class LiveSession {
   async stop(): Promise<void> {
     // A parked permission MUST be settled before interrupting. Interrupting
     // while the SDK awaits an unsettled promise wedges the session forever.
-    const park = this.#park;
-    if (park) {
-      this.#park = null;
-      park.settle({ behavior: 'deny', message: 'Session stopped by operator' });
-    }
+    // settle() itself clears #park (guarded by identity), so we don't null
+    // it here.
+    this.#park?.settle({ behavior: 'deny', message: 'Session stopped by operator' });
     this.#setState('stopping');
     try {
       await this.#handle?.interrupt();
@@ -103,7 +102,6 @@ export class LiveSession {
   resolvePermission(decision: 'allow' | 'deny', message = 'Denied by operator'): boolean {
     const park = this.#park;
     if (!park || park.kind !== 'permission') return false;
-    this.#park = null;
     this.#record('permission_resolved', { toolName: park.toolName, decision, message });
     park.settle(
       decision === 'allow'
@@ -117,7 +115,6 @@ export class LiveSession {
   resolveQuestion(answers: Record<string, string>): boolean {
     const park = this.#park;
     if (!park || park.kind !== 'question') return false;
-    this.#park = null;
     this.#record('question_resolved', { answers });
     park.settle({
       behavior: 'allow',
@@ -135,19 +132,38 @@ export class LiveSession {
     const kind = toolName === 'AskUserQuestion' ? 'question' : 'permission';
     return new Promise<PermissionResult>((resolve) => {
       let settled = false;
-      const settle = (result: PermissionResult) => {
-        if (settled) return;
-        settled = true;
-        signal.removeEventListener('abort', onAbort);
-        resolve(result);
+      const park: Park = {
+        kind,
+        toolName,
+        input,
+        settle: (result: PermissionResult): boolean => {
+          if (settled) return false;
+          settled = true;
+          signal.removeEventListener('abort', onAbort);
+          // Every settle path clears #park — but only if #park still refers
+          // to *this* park. That guard matters because by the time an
+          // abort/finish settle runs, the operator may already have
+          // resolved this same park (in which case #park is already null
+          // or points at a newer one) or a new tool call may have parked
+          // in the meantime.
+          if (this.#park === park) this.#park = null;
+          resolve(result);
+          return true;
+        },
       };
-      // Unpark path 2 of 3: the SDK gave up waiting.
-      function onAbort() {
-        settle({ behavior: 'deny', message: 'Aborted before the operator responded' });
-      }
+      // Unpark path 2 of 3: the SDK gave up waiting. This must also clear
+      // #park and leave the session in a state that isn't a stale
+      // "awaiting decision" badge for a request that's already been denied.
+      const onAbort = () => {
+        const didSettle = park.settle({
+          behavior: 'deny',
+          message: 'Aborted before the operator responded',
+        });
+        if (didSettle) this.#setState('running');
+      };
       signal.addEventListener('abort', onAbort, { once: true });
 
-      this.#park = { kind, toolName, input, settle };
+      this.#park = park;
       if (kind === 'question') {
         this.#record('question_request', { questions: input.questions ?? [] });
         this.#setState('awaiting_input');
@@ -191,6 +207,14 @@ export class LiveSession {
   }
 
   #finish(state: 'done' | 'error', errorText: string | null): void {
+    // Unpark path 3 covers stop(); this covers the other way a session can
+    // end while a permission/question is still outstanding (e.g. the SDK
+    // stream throwing). Settle it as a deny — settle() clears #park itself
+    // — rather than abandoning the promise forever.
+    this.#park?.settle({
+      behavior: 'deny',
+      message: 'Session ended before the operator responded',
+    });
     this.#state = state;
     patchSession(this.#deps.db, this.sessionId, {
       state, endedAt: Date.now(), errorText, currentActivity: null,

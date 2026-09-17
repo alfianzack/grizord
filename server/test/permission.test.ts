@@ -101,13 +101,49 @@ describe('permission park', () => {
   it('denies a parked call when the session is stopped, before interrupting', async () => {
     const pending = callCanUseTool();
     await tick();
+    // Record the settle in the same ordered log FakeQuery uses for
+    // 'interrupt', so a stop() that reordered settle-then-interrupt would
+    // make this assertion fail instead of only the final-state checks below.
+    pending.then(() => instances[0].actions.push('settled'));
     await live.stop();
     await expect(pending).resolves.toMatchObject({ behavior: 'deny' });
     expect(instances[0].interrupted).toBe(true);
+    expect(instances[0].actions).toEqual(['settled', 'interrupt']);
   });
 
   it('reports false when nothing is parked', () => {
     expect(live.resolvePermission('allow')).toBe(false);
+  });
+
+  it('CRITICAL: an abort clears the park, so a later resolvePermission is a no-op', async () => {
+    const controller = new AbortController();
+    const fn = instances[0].options.canUseTool as CanUseTool;
+    const pending = fn('Bash', { command: 'sleep 1' }, { signal: controller.signal });
+    await tick();
+    controller.abort();
+    await expect(pending).resolves.toMatchObject({ behavior: 'deny' });
+    await tick();
+
+    const eventsBefore = listEvents(db, sessionId, 0);
+    const stateBefore = getSession(db, sessionId)!.state;
+
+    expect(live.resolvePermission('allow')).toBe(false);
+    await tick();
+
+    const eventsAfter = listEvents(db, sessionId, 0);
+    expect(eventsAfter).toEqual(eventsBefore);
+    expect(eventsAfter.map((e) => e.type)).not.toContain('permission_resolved');
+    expect(getSession(db, sessionId)!.state).toBe(stateBefore);
+  });
+
+  it('IMPORTANT: settles an outstanding park as deny when the stream fails, and clears it', async () => {
+    const pending = callCanUseTool();
+    await tick();
+    instances[0].fail(new Error('sdk exploded'));
+    await tick();
+    await expect(pending).resolves.toMatchObject({ behavior: 'deny' });
+    expect(live.resolvePermission('allow')).toBe(false);
+    expect(getSession(db, sessionId)!.state).toBe('error');
   });
 });
 

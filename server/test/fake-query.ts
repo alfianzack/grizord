@@ -4,6 +4,12 @@ import type { QueryFn, QueryHandle } from '../src/sdk.ts';
 export class FakeQuery implements QueryHandle {
   readonly options: Record<string, unknown>;
   readonly sentMessages: unknown[] = [];
+  /**
+   * Ordered log of actions this fake performed, so tests can assert
+   * sequencing (e.g. that a parked permission was settled before
+   * interrupt() ran) rather than only final state.
+   */
+  readonly actions: string[] = [];
   interrupted = false;
   #out = new PushQueue<unknown>();
   #error: Error | null = null;
@@ -36,6 +42,14 @@ export class FakeQuery implements QueryHandle {
   }
 
   async interrupt(): Promise<void> {
+    // A real interrupt() round-trips to the SDK/process, so it never settles
+    // synchronously. Keeping a microtask hop here matters for tests: it lets
+    // an already-scheduled settle (e.g. a parked permission being denied)
+    // land in `actions` before this call's own entry does, so ordering bugs
+    // in the caller are actually observable instead of masked by a
+    // same-tick race.
+    await Promise.resolve();
+    this.actions.push('interrupt');
     this.interrupted = true;
     // The real SDK's interrupt() terminates the query; mirror that so
     // consume loops in tests don't hang waiting for more messages.

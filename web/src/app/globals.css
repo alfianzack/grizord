@@ -1,30 +1,47 @@
 @import "tailwindcss";
 
 /**
- * Orange on near-black. The chrome is warm; terminal panes set their own
- * background to true black in TerminalPane, so a shell looks like a shell
- * rather than like a widget.
+ * Solid orange page, dark panels, black terminals.
+ *
+ * The orange is the window surface. Anything carrying text sits on a dark panel
+ * so it stays readable, and terminal panes are pinned to true black — a shell
+ * should look like a shell.
  */
 @theme {
-  --color-bg: #0b0b0c;
-  --color-panel: #141210;
-  --color-border: #2a231c;
-  --color-text: #ece6df;
-  --color-muted: #9a8f84;
+  --color-bg: #ff8c1a;
+  --color-panel: #0e0c0b;
+  --color-border: #3a2a18;
+  --color-text: #f2ece5;
+  --color-muted: #a99b8c;
   --color-accent: #ff8c1a;
   --color-run: #ffb454;
   --color-wait: #ffd27a;
-  --color-err: #ff5c5c;
+  --color-err: #ff6b6b;
 }
 
 body {
-  background: var(--color-bg);
+  background: #ff8c1a;
   color: var(--color-text);
   font-family: ui-sans-serif, system-ui, sans-serif;
+  min-height: 100vh;
+}
+
+/* Everything that carries text gets an opaque dark surface. */
+header,
+section,
+article {
+  background-color: #0e0c0b;
+}
+
+/* A button on the orange page needs to be dark, not orange on orange. */
+header a,
+header button {
+  background-color: transparent;
 }
 
 /* The terminal owns its own surface. */
 .xterm,
-.xterm-viewport {
+.xterm-viewport,
+.xterm-screen {
   background: #000 !important;
 }

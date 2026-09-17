@@ -88,6 +88,32 @@ describe('SessionPage', () => {
     expect(screen.getByRole('button', { name: 'Stop' })).not.toBeDisabled();
   });
 
+  it('stops polling the session table once the session has ended', async () => {
+    // An open tab on a finished session otherwise rescans every second for as
+    // long as it stays open, forever.
+    listSessions.mockResolvedValue([summaryFor({ state: 'done', endedAt: Date.now() })]);
+    await renderPage();
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('session has ended')).toBeInTheDocument();
+    }, { timeout: 5000 });
+
+    const callsAfterLoad = listSessions.mock.calls.length;
+    await act(async () => { await new Promise((r) => setTimeout(r, 2500)); });
+    expect(listSessions.mock.calls.length).toBe(callsAfterLoad);
+  });
+
+  it('keeps polling while the session is still live', async () => {
+    listSessions.mockResolvedValue([summaryFor({ endedAt: null })]);
+    await renderPage();
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('say something to this agent…')).toBeInTheDocument();
+    }, { timeout: 5000 });
+
+    const callsAfterLoad = listSessions.mock.calls.length;
+    await act(async () => { await new Promise((r) => setTimeout(r, 2500)); });
+    expect(listSessions.mock.calls.length).toBeGreaterThan(callsAfterLoad);
+  });
+
   it('starts only one session when Fork is double-clicked', async () => {
     // Fork spawns a REAL Claude session. Without an in-flight guard a
     // double-click on a slow backend creates two and bills the operator twice.

@@ -65,6 +65,33 @@ describe('Transcript', () => {
     expect(screen.getByText(/too risky/)).toBeInTheDocument();
   });
 
+  it('renders nothing for a permission_request or question_request', () => {
+    // The live, actionable card is rendered by the page from pendingRequest.
+    // A second card from the replayed request event would be un-actionable:
+    // it carries no decision handler and its id may already be settled.
+    const { container } = render(
+      <Transcript
+        events={[
+          ev(1, 'permission_request', {
+            requestId: 'r1', toolName: 'Bash', input: { command: 'rm -rf /' },
+          }),
+          ev(2, 'question_request', {
+            requestId: 'r2',
+            questions: [{
+              question: 'Which runner?', header: 'Runner',
+              options: [{ label: 'vitest', description: '' }], multiSelect: false,
+            }],
+          }),
+        ]}
+        liveText=""
+      />,
+    );
+    expect(container.textContent).toBe('');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByText(/rm -rf \//)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Which runner\?/)).not.toBeInTheDocument();
+  });
+
   it('appends live text as it streams', () => {
     render(<Transcript events={[]} liveText="thinking out lou" />);
     expect(screen.getByText('thinking out lou')).toBeInTheDocument();

@@ -82,6 +82,25 @@ export function TabBar({
       >
         +
       </button>
+
+      {/*
+       * The Connection tab is the only UI that can list, edit, delete or
+       * connect to saved SSH connections. There is exactly one, and closing
+       * it (the ✕ above, like any other tab) would otherwise be permanent —
+       * `+` only ever adds a terminals tab. This appears only when no
+       * connections tab is open, and never when one already is.
+       */}
+      {!tabs.some((t) => t.kind === 'connections') && (
+        <button
+          type="button"
+          onClick={() => onAdd('connections')}
+          aria-label="reopen the Connection tab"
+          title="Reopen the Connection tab"
+          className="shrink-0 rounded px-2 py-1.5 text-xs text-[var(--color-muted)] hover:bg-[var(--color-panel)] hover:text-[var(--color-text)]"
+        >
+          + Connection
+        </button>
+      )}
     </div>
   );
 }

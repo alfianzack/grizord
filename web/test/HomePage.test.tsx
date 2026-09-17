@@ -44,6 +44,9 @@ const bridge = {
   },
 };
 
+const closeConnectionTab = () => screen.getByRole('button', { name: /close connection/i });
+const reopenConnectionTab = () => screen.findByRole('button', { name: /reopen.*connection/i });
+
 beforeEach(() => {
   summaries.length = 0;
   shortcutHandlers.length = 0;
@@ -189,6 +192,49 @@ describe('HomePage', () => {
     await waitFor(() => {
       expect(screen.getByText('one')).toBeInTheDocument();
       expect(screen.getByText('two')).toBeInTheDocument();
+    });
+  });
+
+  it('offers no control to reopen the Connection tab while one is already open', async () => {
+    render(<HomePage />);
+    await screen.findByRole('button', { name: /^Connection/ });
+    expect(screen.queryByRole('button', { name: /reopen.*connection/i })).not.toBeInTheDocument();
+  });
+
+  it('kills every open remote shell when the Connection tab is closed', async () => {
+    // The Connection tab keeps its remote panes in component state, not in tab
+    // state (terminalIds is always [] for it), so closing it cannot rely on
+    // the terminalIds cleanup path local tabs use. Without this, a closed
+    // Connection tab leaves ssh shells registered against the 12-shell cap
+    // with nothing able to show or close them.
+    bridge.pty.list.mockResolvedValue([
+      { sessionId: 'ssh:1', state: 'live', cwd: '', isTerminal: true, kind: 'ssh' },
+      { sessionId: 'term:9', state: 'live', cwd: 'C:/proj', isTerminal: true, kind: 'local' },
+    ]);
+    render(<HomePage />);
+    await screen.findByRole('button', { name: /^Connection/ });
+
+    await userEvent.click(closeConnectionTab());
+
+    await waitFor(() => expect(bridge.pty.kill).toHaveBeenCalledWith('ssh:1'));
+    expect(bridge.pty.kill).not.toHaveBeenCalledWith('term:9');
+  });
+
+  it('recreates the Connection tab through a control that appears only once it is gone', async () => {
+    render(<HomePage />);
+    await screen.findByRole('button', { name: /^Connection/ });
+
+    await userEvent.click(closeConnectionTab());
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /^Connection/ })).not.toBeInTheDocument();
+    });
+
+    const reopen = await reopenConnectionTab();
+    await userEvent.click(reopen);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Connection/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /reopen.*connection/i })).not.toBeInTheDocument();
     });
   });
 });

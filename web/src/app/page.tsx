@@ -95,6 +95,16 @@ export default function HomePage() {
     if (next !== state) {
       const bridge = getBridge();
       for (const terminalId of tab?.terminalIds ?? []) void bridge?.pty.kill(terminalId);
+      // The Connection tab keeps its remote panes in ConnectionsTab's own
+      // component state, not in terminalIds (always [] for a connections
+      // tab), so closing it cannot rely on the loop above. Without this, every
+      // open remote shell stays registered in main against the 12-shell cap
+      // with no tab left able to show or close it.
+      if (tab?.kind === 'connections') {
+        void bridge?.pty.list().then((shells) => {
+          for (const s of shells) if (s.kind === 'ssh') void bridge.pty.kill(s.sessionId);
+        });
+      }
     }
     setState(next);
   }

@@ -64,6 +64,13 @@ export function fingerprint(key: Buffer): string {
 
 interface SshError extends Error { level?: string; code?: string }
 
+// No 'client-socket' case here — that is the level ssh2 reports for a
+// hostVerifier rejection, and it never reaches this default path: the
+// hostVerifier callback in connectSsh below always sets `rejection` first, so
+// the `client.on('error', ...)` handler above prefers that readable message
+// over calling this function at all. If that invariant ever breaks, a
+// changed-fingerprint refusal would surface as "could not connect to <host>"
+// instead of naming the real reason.
 function readable(err: SshError, host: string): Error {
   if (err.level === 'client-authentication') {
     return new Error('authentication failed — check the username and password');

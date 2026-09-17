@@ -12,7 +12,7 @@ import { copyFileSync, mkdirSync, cpSync, existsSync, rmSync } from 'node:fs';
  * Native modules stay external — they must be resolved from node_modules at
  * runtime, not inlined.
  */
-const external = ['electron', 'node-pty', 'better-sqlite3'];
+const external = ['electron', 'node-pty', 'better-sqlite3', 'ssh2'];
 
 // Wipe first: leftovers from an earlier build would otherwise ship inside the
 // installer as dead code.

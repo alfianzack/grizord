@@ -28,6 +28,7 @@ const api = {
       ipcRenderer.invoke(CHANNELS.ptyEnded, sessionId),
     list: (): Promise<Array<{
       sessionId: string; state: string; cwd: string; isTerminal: boolean;
+      label: string; kind: 'local' | 'ssh';
     }>> => ipcRenderer.invoke(CHANNELS.ptyList),
 
     /**

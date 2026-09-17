@@ -16,6 +16,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   const { id } = use(params);
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const { events, liveText, connected } = useSessionStream(id);
 
   // The summary carries the live pendingRequest and the authoritative state;
@@ -24,10 +25,18 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   const { data: summary } = useQuery({
     queryKey: ['session-summary', id],
     queryFn: async () => (await api.listSessions()).find((s) => s.id === id) ?? null,
-    refetchInterval: 1000,
+    // Stop scanning the session table once the session is over: an open tab on
+    // a finished session would otherwise poll for as long as it stays open.
+    refetchInterval: (q) => (q.state.data?.endedAt ? false : 1000),
   });
 
+  // One in-flight guard for every control on this page. Approve/deny only
+  // costs a 409 on a double-click, but Fork and Resume each start a REAL
+  // Claude session: without this, two clicks on a slow backend spend the
+  // operator's credit twice and leave an orphan session running.
   async function run(fn: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
     setError(null);
     try {
       await fn();
@@ -35,6 +44,8 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
       setError(e instanceof ApiError && e.status === 409
         ? 'The session has already ended, or that request was already resolved.'
         : String(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -52,7 +63,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
         <div className="ml-auto flex gap-2 text-sm">
           <button
             type="button"
-            disabled={!summary || ended}
+            disabled={busy || !summary || ended}
             onClick={() => run(() => api.stop(id))}
             className="rounded border border-[var(--color-border)] px-3 py-1.5 disabled:opacity-40"
           >
@@ -60,6 +71,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
           </button>
           <button
             type="button"
+            disabled={busy || !summary}
             onClick={() => run(async () => {
               if (!summary) return;
               const s = await api.startSession({
@@ -67,12 +79,13 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
               });
               router.push(`/sessions/${s.id}`);
             })}
-            className="rounded border border-[var(--color-border)] px-3 py-1.5"
+            className="rounded border border-[var(--color-border)] px-3 py-1.5 disabled:opacity-40"
           >
             Fork
           </button>
           <button
             type="button"
+            disabled={busy || !summary}
             onClick={() => run(async () => {
               if (!summary) return;
               const s = await api.startSession({
@@ -80,7 +93,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
               });
               router.push(`/sessions/${s.id}`);
             })}
-            className="rounded border border-[var(--color-border)] px-3 py-1.5"
+            className="rounded border border-[var(--color-border)] px-3 py-1.5 disabled:opacity-40"
           >
             Resume
           </button>
@@ -96,19 +109,30 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
 
       {pending?.kind === 'permission' && (
         <PermissionCard
+          // Keyed by requestId so React remounts the card when the request
+          // changes: otherwise the typed deny reason carries over and ships
+          // with the next, unrelated request.
+          key={pending.requestId}
           request={pending}
+          busy={busy}
           onDecide={(requestId, decision, message) =>
             run(() => api.decidePermission(id, requestId, decision, message))}
         />
       )}
       {pending?.kind === 'question' && (
         <QuestionCard
+          key={pending.requestId}
           request={pending}
+          busy={busy}
           onAnswer={(requestId, answers) => run(() => api.answerQuestion(id, requestId, answers))}
         />
       )}
 
-      <Composer disabled={!summary || ended} onSend={(text) => run(() => api.say(id, text))} />
+      <Composer
+        status={!summary ? 'loading' : ended ? 'ended' : 'live'}
+        disabled={busy}
+        onSend={(text) => run(() => api.say(id, text))}
+      />
     </div>
   );
 }

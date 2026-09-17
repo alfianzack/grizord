@@ -23,8 +23,21 @@ describe('Composer', () => {
   });
 
   it('is disabled for an ended session', () => {
-    render(<Composer onSend={vi.fn()} disabled />);
+    render(<Composer onSend={vi.fn()} status="ended" />);
     expect(screen.getByRole('button', { name: /send/i })).toBeDisabled();
     expect(screen.getByPlaceholderText(/ended/i)).toBeDisabled();
+  });
+
+  it('says it is loading, not that the session ended, while the summary is unknown', () => {
+    render(<Composer onSend={vi.fn()} status="loading" />);
+    expect(screen.queryByPlaceholderText(/ended/i)).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/loading/i)).toBeDisabled();
+    expect(screen.getByRole('button', { name: /send/i })).toBeDisabled();
+  });
+
+  it('keeps the live placeholder while an action is merely in flight', () => {
+    render(<Composer onSend={vi.fn()} disabled />);
+    expect(screen.getByPlaceholderText(/say something/i)).toBeDisabled();
+    expect(screen.queryByPlaceholderText(/ended/i)).not.toBeInTheDocument();
   });
 });

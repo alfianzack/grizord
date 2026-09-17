@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { SessionCard } from '@/components/SessionCard';
 import type { SessionSummary } from '@rowan/shared';
 
@@ -70,6 +71,65 @@ describe('SessionCard', () => {
       />,
     );
     expect(screen.getByText(/forked/i)).toBeInTheDocument();
+  });
+
+  it('does not carry a typed deny reason into the next request', async () => {
+    const withRequest = (requestId: string, command: string) => summary({
+      state: 'awaiting_permission',
+      pendingRequest: {
+        requestId, kind: 'permission', toolName: 'Bash',
+        input: { command }, questions: null, since: 0,
+      },
+    });
+    const onDecide = vi.fn();
+
+    const { rerender } = render(
+      <SessionCard summary={withRequest('r1', 'rm -rf build/')} onDecide={onDecide} onAnswer={vi.fn()} />,
+    );
+    await userEvent.type(
+      screen.getByPlaceholderText(/reason/i), 'never delete the build',
+    );
+
+    // A sibling park is revealed, or the agent parks again: same card slot,
+    // different request. Without key={requestId} React reuses the instance and
+    // the old reason ships with the new decision.
+    rerender(
+      <SessionCard summary={withRequest('r2', 'git push --force')} onDecide={onDecide} onAnswer={vi.fn()} />,
+    );
+    expect(screen.getByPlaceholderText(/reason/i)).toHaveValue('');
+
+    await userEvent.click(screen.getByRole('button', { name: /deny/i }));
+    expect(onDecide).toHaveBeenCalledWith('r2', 'deny', undefined);
+  });
+
+  it('does not carry answers into the next question', async () => {
+    const questionSummary = (requestId: string) => summary({
+      state: 'awaiting_input',
+      pendingRequest: {
+        requestId, kind: 'question', toolName: 'AskUserQuestion', input: {},
+        questions: [{
+          question: 'Which runner?', header: 'Runner',
+          options: [{ label: 'vitest', description: 'fast' }], multiSelect: false,
+        }],
+        since: 0,
+      },
+    });
+    const onAnswer = vi.fn();
+
+    const { rerender } = render(
+      <SessionCard summary={questionSummary('q1')} onDecide={vi.fn()} onAnswer={onAnswer} />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'vitest' }));
+    expect(screen.getByRole('button', { name: /send answer/i })).toBeEnabled();
+
+    // The answers map is keyed by question TEXT and submitted whole, so a
+    // reused instance would arrive already "complete" and send a choice the
+    // operator never made for this request.
+    rerender(
+      <SessionCard summary={questionSummary('q2')} onDecide={vi.fn()} onAnswer={onAnswer} />,
+    );
+    expect(screen.getByRole('button', { name: /send answer/i })).toBeDisabled();
+    expect(onAnswer).not.toHaveBeenCalled();
   });
 
   it('disables the approve/deny buttons when busy, enables them otherwise', () => {

@@ -35,7 +35,38 @@ function multiSelectReq(): PendingRequest {
   };
 }
 
+function degenerateReq(over: Partial<PendingRequest> = {}): PendingRequest {
+  return {
+    requestId: 'req-3', kind: 'question', toolName: 'AskUserQuestion',
+    input: { prompt: 'pick one', questions: 'not-an-array' },
+    questions: [], since: 0, ...over,
+  };
+}
+
 describe('QuestionCard', () => {
+  it('refuses to send anything when there is nothing to choose from', () => {
+    // The backend emits questions: [] whenever input.questions is absent or
+    // malformed. An enabled Send here submits {} in one click.
+    render(<QuestionCard request={degenerateReq()} onAnswer={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /send answer/i })).toBeDisabled();
+  });
+
+  it('shows the raw request instead of hiding it when it cannot be answered', () => {
+    const { container } = render(<QuestionCard request={degenerateReq()} onAnswer={vi.fn()} />);
+    expect(container.textContent).toContain('pick one');
+    expect(container.textContent).toContain('not-an-array');
+  });
+
+  it('treats a question with no options as unanswerable too', () => {
+    const request = degenerateReq({
+      questions: [{
+        question: 'Which runner?', header: 'Runner', options: [], multiSelect: false,
+      }],
+    });
+    render(<QuestionCard request={request} onAnswer={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /send answer/i })).toBeDisabled();
+  });
+
   it('replaces the selection for a single-select question when a second option is clicked', async () => {
     const onAnswer = vi.fn();
     render(<QuestionCard request={singleSelectReq()} onAnswer={onAnswer} />);

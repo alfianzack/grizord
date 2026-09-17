@@ -12,10 +12,17 @@ export default function NewSessionPage() {
   const [prompt, setPrompt] = useState('');
   const [cwd, setCwd] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [launching, setLaunching] = useState(false);
 
   const agent = agents.find((a) => a.id === agentId);
 
+  // startSession spawns a REAL Claude session. A second click while the first
+  // request is still in flight starts a second one and spends the operator's
+  // credit twice, so the button stays down for the whole round trip. It is
+  // never re-enabled on success: the page navigates away.
   async function launch() {
+    if (launching) return;
+    setLaunching(true);
     setError(null);
     try {
       const s = await api.startSession({
@@ -24,6 +31,7 @@ export default function NewSessionPage() {
       router.push(`/sessions/${s.id}`);
     } catch (e) {
       setError(String(e));
+      setLaunching(false);
     }
   }
 
@@ -80,11 +88,11 @@ export default function NewSessionPage() {
 
       <button
         type="button"
-        disabled={!agentId || !prompt.trim()}
+        disabled={launching || !agentId || !prompt.trim()}
         onClick={launch}
         className="rounded bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-black disabled:opacity-40"
       >
-        Launch →
+        {launching ? 'Launching…' : 'Launch →'}
       </button>
     </div>
   );

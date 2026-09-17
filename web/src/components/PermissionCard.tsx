@@ -3,8 +3,12 @@
 import { useState } from 'react';
 import type { PendingRequest } from '@rowan/shared';
 
-/** Bash reads better as a command line; everything else as labelled fields. */
-function InputView({ input }: { input: Record<string, unknown> }) {
+/**
+ * Bash reads better as a command line; everything else as labelled fields.
+ * Exported because every card that asks the operator to decide something must
+ * show the raw request rather than hide it (ruling W5).
+ */
+export function InputView({ input }: { input: Record<string, unknown> }) {
   const command = typeof input.command === 'string' ? input.command : null;
   const rest = Object.entries(input).filter(([k]) => k !== 'command' || command === null);
   return (

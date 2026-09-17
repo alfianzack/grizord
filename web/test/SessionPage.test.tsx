@@ -3,10 +3,13 @@ import { Suspense } from 'react';
 import {
   render, screen, waitFor, act,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { SessionSummary } from '@rowan/shared';
 
-const { listSessions } = vi.hoisted(() => ({ listSessions: vi.fn() }));
+const { listSessions, startSession } = vi.hoisted(() => ({
+  listSessions: vi.fn(), startSession: vi.fn(),
+}));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -18,7 +21,7 @@ vi.mock('@/lib/useSessionStream', () => ({
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
-  return { ...actual, api: { ...actual.api, listSessions } };
+  return { ...actual, api: { ...actual.api, listSessions, startSession } };
 });
 
 import SessionPage from '@/app/sessions/[id]/page';
@@ -56,6 +59,7 @@ async function renderPage() {
 describe('SessionPage', () => {
   beforeEach(() => {
     listSessions.mockReset();
+    startSession.mockReset();
   });
 
   it('keeps the composer and stop button disabled until the summary has loaded', async () => {
@@ -63,11 +67,15 @@ describe('SessionPage', () => {
     listSessions.mockReturnValue(new Promise(() => {}));
     await renderPage();
 
+    // It must NOT claim the session has ended: it is simply not known yet.
     const composerInput = await screen.findByPlaceholderText(
-      'session has ended', {}, { timeout: 5000 },
+      /loading/i, {}, { timeout: 5000 },
     );
     expect(composerInput).toBeDisabled();
+    expect(screen.queryByPlaceholderText(/ended/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Fork' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
   });
 
   it('enables the composer and stop button once a live summary loads', async () => {
@@ -78,6 +86,24 @@ describe('SessionPage', () => {
       expect(screen.getByPlaceholderText('say something to this agent…')).not.toBeDisabled();
     }, { timeout: 5000 });
     expect(screen.getByRole('button', { name: 'Stop' })).not.toBeDisabled();
+  });
+
+  it('starts only one session when Fork is double-clicked', async () => {
+    // Fork spawns a REAL Claude session. Without an in-flight guard a
+    // double-click on a slow backend creates two and bills the operator twice.
+    listSessions.mockResolvedValue([summaryFor({ endedAt: null })]);
+    let release!: (s: { id: string }) => void;
+    startSession.mockReturnValue(new Promise((r) => { release = r; }));
+    await renderPage();
+
+    const fork = await screen.findByRole('button', { name: 'Fork' });
+    await waitFor(() => expect(fork).toBeEnabled(), { timeout: 5000 });
+    await userEvent.click(fork);
+    await waitFor(() => expect(fork).toBeDisabled());
+    await userEvent.click(fork);
+
+    expect(startSession).toHaveBeenCalledTimes(1);
+    await act(async () => { release({ id: 's2' }); });
   });
 
   it('keeps the composer and stop button disabled once the summary shows the session ended', async () => {

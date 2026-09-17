@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Agent } from '@rowan/shared';
 
-const { listAgents } = vi.hoisted(() => ({ listAgents: vi.fn() }));
+const { listAgents, startSession } = vi.hoisted(() => ({
+  listAgents: vi.fn(), startSession: vi.fn(),
+}));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -12,7 +14,7 @@ vi.mock('next/navigation', () => ({
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
-  return { ...actual, api: { ...actual.api, listAgents } };
+  return { ...actual, api: { ...actual.api, listAgents, startSession } };
 });
 
 import NewSessionPage from '@/app/sessions/new/page';
@@ -46,6 +48,7 @@ function renderPage() {
 describe('NewSessionPage', () => {
   beforeEach(() => {
     listAgents.mockReset();
+    startSession.mockReset();
   });
 
   it('shows the chosen agent\'s model, permission mode, blocked tools and cwd before launch', async () => {
@@ -82,5 +85,25 @@ describe('NewSessionPage', () => {
 
     await userEvent.type(screen.getByLabelText(/prompt/i), 'do the thing');
     expect(launch).not.toBeDisabled();
+  });
+
+  it('launches only one session when the button is double-clicked', async () => {
+    // startSession spawns a REAL Claude session and spends the user's credit.
+    listAgents.mockResolvedValue([agent()]);
+    let release!: (s: { id: string }) => void;
+    startSession.mockReturnValue(new Promise((r) => { release = r; }));
+    renderPage();
+    await screen.findByText('demo agent');
+
+    await userEvent.selectOptions(screen.getByLabelText(/agent/i), 'a1');
+    await userEvent.type(screen.getByLabelText(/prompt/i), 'do the thing');
+
+    const launch = screen.getByRole('button', { name: /launch/i });
+    await userEvent.click(launch);
+    expect(launch).toBeDisabled();
+    await userEvent.click(launch);
+
+    expect(startSession).toHaveBeenCalledTimes(1);
+    release({ id: 's9' });
   });
 });

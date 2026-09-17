@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import type { PendingRequest } from '@rowan/shared';
+import { InputView } from './PermissionCard';
 
 export function QuestionCard({
   request, onAnswer, busy = false,
@@ -12,7 +13,13 @@ export function QuestionCard({
 }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const questions = request.questions ?? [];
-  const complete = questions.every((q) => answers[q.question]);
+  // The backend emits questions: [] whenever input.questions is absent or
+  // malformed, and a question can arrive with no options. `every` is vacuously
+  // true on an empty array, so without this the card rendered a bare header
+  // and an ENABLED "Send answer" that submitted {} — a one-click answer of
+  // nothing, with the actual request never shown.
+  const answerable = questions.length > 0 && questions.every((q) => (q.options?.length ?? 0) > 0);
+  const complete = answerable && questions.every((q) => answers[q.question]);
 
   function toggle(question: string, label: string, multiSelect: boolean) {
     setAnswers((a) => {
@@ -39,8 +46,18 @@ export function QuestionCard({
         Claude has a question
       </header>
 
+      {!answerable && (
+        <div className="space-y-2">
+          <p className="mb-2 text-sm text-[var(--color-muted)]">
+            This question arrived with nothing to choose from. The raw request is
+            below; use the composer to reply, or stop the session.
+          </p>
+          <InputView input={request.input} />
+        </div>
+      )}
+
       <div className="space-y-4">
-        {questions.map((q) => (
+        {answerable && questions.map((q) => (
           <fieldset key={q.question}>
             <legend className="mb-2 text-sm">{q.question}</legend>
             <div className="flex flex-wrap gap-2">

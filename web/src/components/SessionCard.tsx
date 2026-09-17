@@ -55,12 +55,27 @@ export function SessionCard({
 
       {pending?.kind === 'permission' && (
         <div className="mt-3">
-          <PermissionCard request={pending} onDecide={onDecide} busy={busy} />
+          {/* Keyed by requestId: React would otherwise reuse the instance for
+              the next request, carrying the typed deny reason across. */}
+          <PermissionCard
+            key={pending.requestId}
+            request={pending}
+            onDecide={onDecide}
+            busy={busy}
+          />
         </div>
       )}
       {pending?.kind === 'question' && (
         <div className="mt-3">
-          <QuestionCard request={pending} onAnswer={onAnswer} busy={busy} />
+          {/* Keyed by requestId: a reused instance keeps its answers map,
+              which is keyed by question text and submitted whole — it can make
+              `complete` true with no clicks and send a choice nobody made. */}
+          <QuestionCard
+            key={pending.requestId}
+            request={pending}
+            onAnswer={onAnswer}
+            busy={busy}
+          />
         </div>
       )}
     </article>

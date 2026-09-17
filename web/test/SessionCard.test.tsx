@@ -71,4 +71,26 @@ describe('SessionCard', () => {
     );
     expect(screen.getByText(/forked/i)).toBeInTheDocument();
   });
+
+  it('disables the approve/deny buttons when busy, enables them otherwise', () => {
+    const pendingSummary = summary({
+      state: 'awaiting_permission',
+      pendingRequest: {
+        requestId: 'r1', kind: 'permission', toolName: 'Bash',
+        input: { command: 'rm -rf build/' }, questions: null, since: 0,
+      },
+    });
+
+    const { rerender } = render(
+      <SessionCard summary={pendingSummary} onDecide={vi.fn()} onAnswer={vi.fn()} busy />,
+    );
+    expect(screen.getByRole('button', { name: /approve/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /deny/i })).toBeDisabled();
+
+    rerender(
+      <SessionCard summary={pendingSummary} onDecide={vi.fn()} onAnswer={vi.fn()} busy={false} />,
+    );
+    expect(screen.getByRole('button', { name: /approve/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /deny/i })).toBeEnabled();
+  });
 });

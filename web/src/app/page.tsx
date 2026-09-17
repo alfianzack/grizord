@@ -8,7 +8,7 @@ import { api, ApiError } from '@/lib/api';
 
 export default function DashboardPage() {
   const { summaries, connected } = useDashboardStream();
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
   const grouped = useMemo(() => {
@@ -20,7 +20,7 @@ export default function DashboardPage() {
   }, [summaries]);
 
   async function run(sessionId: string, fn: () => Promise<void>) {
-    setBusy(sessionId);
+    setBusy((prev) => new Set(prev).add(sessionId));
     setError(null);
     try {
       await fn();
@@ -30,7 +30,11 @@ export default function DashboardPage() {
         ? 'That request was already resolved.'
         : String(e));
     } finally {
-      setBusy(null);
+      setBusy((prev) => {
+        const next = new Set(prev);
+        next.delete(sessionId);
+        return next;
+      });
     }
   }
 
@@ -56,7 +60,7 @@ export default function DashboardPage() {
                 <SessionCard
                   key={s.id}
                   summary={s}
-                  busy={busy === s.id}
+                  busy={busy.has(s.id)}
                   onDecide={(requestId, decision, message) =>
                     run(s.id, () => api.decidePermission(s.id, requestId, decision, message))}
                   onAnswer={(requestId, answers) =>

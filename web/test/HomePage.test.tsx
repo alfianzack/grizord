@@ -35,7 +35,9 @@ const bridge = {
     openInOS: vi.fn(async () => {}),
   },
   pty: {
-    list: vi.fn(async () => [] as Array<{ sessionId: string; state: string; cwd: string; isTerminal: boolean }>),
+    list: vi.fn(async () => [] as Array<{
+      sessionId: string; state: string; cwd: string; isTerminal: boolean; kind: 'local' | 'ssh';
+    }>),
     createTerminal: vi.fn(async () => ({ terminalId: 'term:1', cwd: 'C:/proj/api' })),
     kill: vi.fn(async () => {}),
     markSessionEnded: vi.fn(async () => {}),
@@ -98,8 +100,8 @@ describe('HomePage', () => {
 
   it('recovers terminals main still holds after a window reload', async () => {
     bridge.pty.list.mockResolvedValue([
-      { sessionId: 'term:9', state: 'live', cwd: 'C:/proj/web', isTerminal: true },
-      { sessionId: 'sess-1', state: 'live', cwd: 'C:/proj/api', isTerminal: false },
+      { sessionId: 'term:9', state: 'live', cwd: 'C:/proj/web', isTerminal: true, kind: 'local' },
+      { sessionId: 'sess-1', state: 'live', cwd: 'C:/proj/api', isTerminal: false, kind: 'local' },
     ]);
     render(<HomePage />);
     await waitFor(() => {

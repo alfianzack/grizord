@@ -1,0 +1,146 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { Connection } from '@rowan/shared';
+
+vi.mock('@/components/TerminalPane', () => ({
+  TerminalPane: ({ sessionId }: { sessionId: string }) => (
+    <div data-testid="terminal-pane">{sessionId}</div>
+  ),
+}));
+
+import { ConnectionsTab } from '@/components/ConnectionsTab';
+
+const saved: Connection = {
+  id: 'c1', name: 'vps', username: 'root', host: '10.0.0.5', port: 22,
+  hasPassword: true, hostKeyFp: null, createdAt: 0, updatedAt: 0,
+};
+const noPassword: Connection = { ...saved, id: 'c2', name: 'bare', hasPassword: false };
+
+const pty = {
+  kill: vi.fn(async () => {}),
+  list: vi.fn(async (): Promise<Array<{
+    sessionId: string; state: string; cwd: string; label: string;
+    kind: 'local' | 'ssh'; isTerminal: boolean;
+  }>> => []),
+};
+
+const ssh = {
+  list: vi.fn(async (): Promise<Connection[]> => [saved]),
+  create: vi.fn(async (): Promise<Connection> => saved),
+  update: vi.fn(async (): Promise<Connection> => saved),
+  remove: vi.fn(async () => {}),
+  connect: vi.fn(async () => ({ terminalId: 'ssh:1', label: 'root@10.0.0.5:22' })),
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  ssh.list.mockResolvedValue([saved]);
+  ssh.connect.mockResolvedValue({ terminalId: 'ssh:1', label: 'root@10.0.0.5:22' });
+  pty.list.mockResolvedValue([]);
+  (window as unknown as { rowan?: unknown }).rowan = { ssh, pty };
+});
+
+describe('ConnectionsTab', () => {
+  it('lists saved connections', async () => {
+    render(<ConnectionsTab desktop />);
+    expect(await screen.findByText('vps')).toBeTruthy();
+    expect(screen.getByText('root@10.0.0.5:22')).toBeTruthy();
+  });
+
+  it('connects by id and nothing else, then shows the pane', async () => {
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
+
+    // The id is the whole payload: the host, the user and the secret stay in main.
+    expect(ssh.connect).toHaveBeenCalledWith('c1', undefined);
+    expect(await screen.findByTestId('terminal-pane')).toHaveTextContent('ssh:1');
+  });
+
+  it('re-adopts remote shells that are still open, so a reload cannot strand them', async () => {
+    pty.list.mockResolvedValue([
+      { sessionId: 'ssh:old', state: 'live', cwd: '', label: 'root@10.0.0.5:22', kind: 'ssh', isTerminal: true },
+      { sessionId: 'term:1', state: 'live', cwd: 'C:/proj', label: 'C:/proj', kind: 'local', isTerminal: true },
+    ]);
+    render(<ConnectionsTab desktop />);
+
+    // The remote one comes back; the local terminal belongs to another tab.
+    expect(await screen.findByTestId('terminal-pane')).toHaveTextContent('ssh:old');
+    expect(screen.getAllByTestId('terminal-pane')).toHaveLength(1);
+  });
+
+  it('shows a readable error when the connect fails, and opens no pane', async () => {
+    ssh.connect.mockRejectedValue(new Error('authentication failed — check the username and password'));
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
+
+    expect(await screen.findByText(/authentication failed/i)).toBeTruthy();
+    expect(screen.queryByTestId('terminal-pane')).toBeNull();
+  });
+
+  it('asks for a password when the connection has none saved, and passes it through', async () => {
+    ssh.list.mockResolvedValue([noPassword]);
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /connect to bare/i }));
+
+    const field = await screen.findByLabelText(/password/i);
+    await userEvent.type(field, 'typed-once');
+    await userEvent.click(screen.getByRole('button', { name: /^connect$/i }));
+
+    await waitFor(() => expect(ssh.connect).toHaveBeenCalledWith('c2', 'typed-once'));
+  });
+
+  it('creates a connection from the form', async () => {
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /new connection/i }));
+
+    await userEvent.type(screen.getByLabelText(/^name/i), 'prod');
+    await userEvent.type(screen.getByLabelText(/username/i), 'deploy');
+    await userEvent.type(screen.getByLabelText(/host/i), '192.168.1.9');
+    await userEvent.type(screen.getByLabelText(/password/i), 's3cret');
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => expect(ssh.create).toHaveBeenCalledWith({
+      name: 'prod', username: 'deploy', host: '192.168.1.9', port: 22, password: 's3cret',
+    }));
+  });
+
+  it('refuses to save an invalid port and does not call the bridge', async () => {
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /new connection/i }));
+
+    await userEvent.type(screen.getByLabelText(/^name/i), 'prod');
+    await userEvent.type(screen.getByLabelText(/username/i), 'deploy');
+    await userEvent.type(screen.getByLabelText(/host/i), 'h');
+    await userEvent.clear(screen.getByLabelText(/port/i));
+    await userEvent.type(screen.getByLabelText(/port/i), '99999');
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    expect(await screen.findByText(/port must be between/i)).toBeTruthy();
+    expect(ssh.create).not.toHaveBeenCalled();
+  });
+
+  it('edits without resending the stored password', async () => {
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /edit vps/i }));
+    await userEvent.clear(screen.getByLabelText(/^name/i));
+    await userEvent.type(screen.getByLabelText(/^name/i), 'renamed');
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => expect(ssh.update).toHaveBeenCalledWith('c1', {
+      name: 'renamed', username: 'root', host: '10.0.0.5', port: 22,
+    }));
+  });
+
+  it('deletes after confirming', async () => {
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /delete vps/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /^delete$/i }));
+    await waitFor(() => expect(ssh.remove).toHaveBeenCalledWith('c1'));
+  });
+
+  it('tells a browser user that connections need the desktop app', () => {
+    render(<ConnectionsTab desktop={false} />);
+    expect(screen.getByText(/only available in the desktop app/i)).toBeTruthy();
+  });
+});

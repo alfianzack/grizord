@@ -7,6 +7,7 @@ import { getBridge, isDesktop } from '@/lib/bridge';
 import { TabBar } from '@/components/TabBar';
 import { TerminalsTab } from '@/components/TerminalsTab';
 import { AgentsTab } from '@/components/AgentsTab';
+import { ConnectionsTab } from '@/components/ConnectionsTab';
 import { ThemeButton } from '@/components/ThemeButton';
 import { SchemePicker } from '@/components/SchemePicker';
 import {
@@ -34,7 +35,7 @@ export default function HomePage() {
   useEffect(() => {
     if (!desktop) return;
     void getBridge()?.pty.list().then((shells) => {
-      const terminals = shells.filter((s) => s.isTerminal);
+      const terminals = shells.filter((s) => s.isTerminal && s.kind === 'local');
       setCwdById(Object.fromEntries(terminals.map((s) => [s.sessionId, s.cwd])));
       setState((prev) => reconcileTerminals(prev, terminals.map((s) => s.sessionId)));
     });
@@ -145,6 +146,8 @@ export default function HomePage() {
 
       {active?.kind === 'agents' ? (
         <AgentsTab summaries={summaries} />
+      ) : active?.kind === 'connections' ? (
+        <ConnectionsTab desktop={desktop} />
       ) : (
         <TerminalsTab
           terminalIds={active?.terminalIds ?? []}

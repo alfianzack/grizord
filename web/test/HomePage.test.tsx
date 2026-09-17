@@ -131,10 +131,12 @@ describe('HomePage', () => {
     render(<HomePage />);
     await waitFor(() => expect(shortcutHandlers.length).toBeGreaterThan(0));
 
-    expect(screen.queryByRole('button', { name: /^Connection/ })).not.toBeInTheDocument();
+    // The default layout already has one Terminal tab; + and Ctrl+T add more
+    // of the same kind, so the next one is numbered.
+    expect(screen.queryByRole('button', { name: /^Terminal 2/ })).not.toBeInTheDocument();
     shortcutHandlers[0]('new-tab');
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^Connection/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Terminal 2/ })).toBeInTheDocument();
     });
   });
 
@@ -144,7 +146,7 @@ describe('HomePage', () => {
     await userEvent.click(screen.getByRole('button', { name: /new tab/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^Connection/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Terminal 2/ })).toBeInTheDocument();
     });
   });
 

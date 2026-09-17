@@ -10,7 +10,7 @@
  * real table with the tab referencing it by id.
  */
 
-export type TabKind = 'terminals' | 'agents';
+export type TabKind = 'terminals' | 'agents' | 'connections';
 
 export interface Tab {
   id: string;
@@ -31,12 +31,16 @@ export interface TabState {
   activeId: string;
 }
 
-export const TABS_KEY = 'rowan.tabs.v1';
+export const TABS_KEY = 'rowan.tabs.v2';
+/** The previous key. Read once to migrate, then left in place. */
+export const TABS_KEY_V1 = 'rowan.tabs.v1';
 
 const FIRST_TITLE = 'Agent';
+const CONNECTIONS_TITLE = 'Connection';
 const DEFAULT_TITLE: Record<TabKind, string> = {
-  terminals: 'Connection',
+  terminals: 'Terminal',
   agents: 'Agents',
+  connections: CONNECTIONS_TITLE,
 };
 
 /** Keeps added tabs distinguishable without forcing a rename. */
@@ -56,9 +60,18 @@ function makeTab(kind: TabKind, title: string, promptForCwd: boolean): Tab {
   return { id: makeId(), kind, title, terminalIds: [], promptForCwd };
 }
 
+/**
+ * Agent, Connection, Terminal.
+ *
+ * The first is the one you point at a project, so it asks for a folder. The
+ * second holds saved SSH connections. The third is a scratch shell in your home
+ * directory — and it is what `+` adds more of.
+ */
 export function initialState(): TabState {
-  const first = makeTab('terminals', FIRST_TITLE, true);
-  return { tabs: [first], activeId: first.id };
+  const agent = makeTab('terminals', FIRST_TITLE, true);
+  const connection = makeTab('connections', CONNECTIONS_TITLE, false);
+  const terminal = makeTab('terminals', DEFAULT_TITLE.terminals, false);
+  return { tabs: [agent, connection, terminal], activeId: agent.id };
 }
 
 export function addTab(state: TabState, kind: TabKind): TabState {
@@ -160,21 +173,61 @@ function isTabState(v: unknown): v is TabState {
   if (!Array.isArray(s.tabs) || typeof s.activeId !== 'string') return false;
   return s.tabs.every((t) =>
     t && typeof t.id === 'string' && typeof t.title === 'string'
-    && (t.kind === 'terminals' || t.kind === 'agents')
+    && (t.kind === 'terminals' || t.kind === 'agents' || t.kind === 'connections')
     && Array.isArray(t.terminalIds)
     && typeof t.promptForCwd === 'boolean');
+}
+
+/** Titles the old build assigned by itself: 'Connection', 'Connection 2', … */
+function wasAutoNamedConnection(title: string): boolean {
+  return /^Connection( \d+)?$/.test(title);
+}
+
+/**
+ * Brings a v1 layout forward.
+ *
+ * Everything the operator has open is kept — tabs, their terminals, and which
+ * one was active. Two things change: a Connection tab is inserted, and tabs the
+ * OLD build auto-named 'Connection' are renamed to 'Terminal', because the word
+ * now means a saved SSH connection. A title someone typed is never touched.
+ */
+function migrateV1(raw: string): TabState | null {
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  if (!isTabState(parsed)) return null;
+  if (parsed.tabs.length === 0) return null;
+
+  const renamed = parsed.tabs.map((t) =>
+    t.kind === 'terminals' && wasAutoNamedConnection(t.title)
+      ? { ...t, title: t.title.replace(/^Connection/, 'Terminal') }
+      : t);
+
+  const connections = makeTab('connections', uniqueTitle(renamed, CONNECTIONS_TITLE), false);
+  const tabs = [renamed[0], connections, ...renamed.slice(1)];
+  const activeId = tabs.some((t) => t.id === parsed.activeId) ? parsed.activeId : tabs[0].id;
+  return { tabs, activeId };
 }
 
 export function loadTabs(): TabState {
   try {
     const raw = localStorage.getItem(TABS_KEY);
-    if (!raw) return initialState();
-    const parsed: unknown = JSON.parse(raw);
-    if (!isTabState(parsed) || parsed.tabs.length === 0) return initialState();
-    // A stored activeId pointing at a tab that is gone would leave a blank window.
-    return parsed.tabs.some((t) => t.id === parsed.activeId)
-      ? parsed
-      : { ...parsed, activeId: parsed.tabs[0].id };
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (!isTabState(parsed) || parsed.tabs.length === 0) return initialState();
+      // A stored activeId pointing at a tab that is gone would leave a blank window.
+      return parsed.tabs.some((t) => t.id === parsed.activeId)
+        ? parsed
+        : { ...parsed, activeId: parsed.tabs[0].id };
+    }
+
+    const legacy = localStorage.getItem(TABS_KEY_V1);
+    const migrated = legacy ? migrateV1(legacy) : null;
+    if (migrated) {
+      // v1 is deliberately left in place: a downgrade should not lose the layout.
+      saveTabs(migrated);
+      return migrated;
+    }
+    return initialState();
   } catch {
     return initialState();
   }

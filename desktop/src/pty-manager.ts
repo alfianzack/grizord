@@ -29,6 +29,10 @@ export interface ShellInfo {
   state: 'live' | 'exited';
   sessionEnded: boolean;
   cwd: string;
+  /** What to show on the tile: a directory locally, `user@host:port` remotely. */
+  label: string;
+  /** Where the shell runs. The home screen only adopts unclaimed `local` ones. */
+  kind: 'local' | 'ssh';
   /** True for a terminal the operator opened directly, with no agent behind it. */
   isTerminal: boolean;
 }
@@ -46,6 +50,10 @@ interface LiveShell {
   sessionId: string;
   pty: PtyLike;
   cwd: string;
+  label: string;
+  kind: 'local' | 'ssh';
+  /** True when the shell arrived ready-made (a remote one) and cannot be respawned. */
+  adopted: boolean;
   state: 'live' | 'exited';
   sessionEnded: boolean;
   isTerminal: boolean;
@@ -83,7 +91,7 @@ export class PtyManager {
       throw new Error(`unknown session or no working directory: ${sessionId}`);
     }
 
-    this.#makeRoom();
+    this.ensureRoom();
     this.#spawnInto(sessionId, cwd, false);
   }
 
@@ -97,7 +105,7 @@ export class PtyManager {
   createTerminal(terminalId: string, cwd: string): void {
     if (this.#shells.has(terminalId)) return;
     if (!cwd) throw new Error('a terminal needs a working directory');
-    this.#makeRoom();
+    this.ensureRoom();
     this.#spawnInto(terminalId, cwd, true);
   }
 
@@ -109,6 +117,9 @@ export class PtyManager {
       return;
     }
     if (existing.state === 'live') return;
+    // A remote shell has no command to re-run. The renderer reconnects instead,
+    // through the ssh path, which needs the connection id we do not hold.
+    if (existing.adopted) return;
     const { cwd, sessionEnded, isTerminal } = existing;
     this.#shells.delete(sessionId);
     this.#spawnInto(sessionId, cwd, isTerminal);
@@ -166,6 +177,8 @@ export class PtyManager {
       state: s.state,
       sessionEnded: s.sessionEnded,
       cwd: s.cwd,
+      label: s.label,
+      kind: s.kind,
       isTerminal: s.isTerminal,
     }));
   }
@@ -176,20 +189,37 @@ export class PtyManager {
 
   #spawnInto(sessionId: string, cwd: string, isTerminal: boolean): void {
     const pty = this.#deps.spawn({ shell: this.#deps.shell, cwd, cols: 80, rows: 24 });
+    this.#register({ sessionId, pty, cwd, label: cwd, kind: 'local', isTerminal, adopted: false });
+  }
 
+  /**
+   * Takes over a shell that is already open — an SSH channel dialled by main.
+   *
+   * The manager stays synchronous: connecting is asynchronous and belongs to the
+   * caller, which hands over a ready PtyLike. From here on a remote shell is
+   * indistinguishable from a local one, which is the whole point.
+   */
+  adopt(id: string, pty: PtyLike, label: string): void {
+    if (this.#shells.has(id)) throw new Error(`a shell is already open for ${id}`);
+    this.#register({ sessionId: id, pty, cwd: '', label, kind: 'ssh', isTerminal: true, adopted: true });
+  }
+
+  #register(args: {
+    sessionId: string; pty: PtyLike; cwd: string; label: string;
+    kind: 'local' | 'ssh'; isTerminal: boolean; adopted: boolean;
+  }): void {
     const shell: LiveShell = {
-      sessionId, pty, cwd,
+      ...args,
       state: 'live',
       sessionEnded: false,
-      isTerminal,
       createdAt: Date.now(),
       scrollback: '',
       dataSubs: new Set(),
       exitSubs: new Set(),
     };
-    this.#shells.set(sessionId, shell);
+    this.#shells.set(args.sessionId, shell);
 
-    pty.onData((d) => {
+    args.pty.onData((d) => {
       // Bounded ring: a tile remounts on navigation, on resize, and twice under
       // React StrictMode. Without replayable history every remount looks dead.
       shell.scrollback = (shell.scrollback + d).slice(-this.#scrollbackBytes);
@@ -198,7 +228,7 @@ export class PtyManager {
       }
     });
 
-    pty.onExit(({ exitCode }) => {
+    args.pty.onExit(({ exitCode }) => {
       shell.state = 'exited';
       for (const cb of shell.exitSubs) {
         try { cb(exitCode); } catch { /* as above */ }
@@ -207,12 +237,13 @@ export class PtyManager {
   }
 
   /**
-   * Shells outlive their sessions, so nothing closes them on its own. At the cap,
-   * reap ended-session shells oldest-first; never kill one whose session is still
-   * running — refuse instead, so the operator sees a limit rather than losing a
-   * shell they were using.
+   * Makes room for one more shell, or throws.
+   *
+   * Public because dialling SSH is expensive and externally visible: main calls
+   * this BEFORE opening a connection, so hitting the cap never leaves a stray
+   * session on somebody's server.
    */
-  #makeRoom(): void {
+  ensureRoom(): void {
     if (this.#shells.size < this.#maxShells) return;
 
     const reapable = [...this.#shells.values()]

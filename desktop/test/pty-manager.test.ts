@@ -116,7 +116,10 @@ describe('PtyManager lifetime', () => {
     manager.markSessionEnded('s1');
     expect(spawned[0].killed).toBe(false);
     expect(manager.list()).toEqual([
-      { sessionId: 's1', state: 'live', sessionEnded: true, cwd: '/proj/a', isTerminal: false },
+      {
+        sessionId: 's1', state: 'live', sessionEnded: true, cwd: '/proj/a',
+        label: '/proj/a', kind: 'local', isTerminal: false,
+      },
     ]);
   });
 
@@ -282,5 +285,118 @@ describe('PtyManager free terminals', () => {
     spawned[0].exit(0);
     manager.create('a');
     expect(manager.list().map((s) => s.sessionId).sort()).toEqual(['a', 'term:2']);
+  });
+});
+
+describe('PtyManager.adopt', () => {
+  it('registers a shell it did not spawn, with a label instead of a directory', () => {
+    const { manager, spawned } = makeManager();
+    const remote = new FakePty({ shell: 'ssh', cwd: '', cols: 80, rows: 24 });
+    manager.adopt('ssh:1', remote, 'root@10.0.0.5:22');
+
+    // Nothing was spawned locally; the shell arrived ready-made.
+    expect(spawned).toHaveLength(0);
+    const info = manager.list().find((s) => s.sessionId === 'ssh:1');
+    expect(info?.label).toBe('root@10.0.0.5:22');
+    expect(info?.kind).toBe('ssh');
+    expect(info?.cwd).toBe('');
+    expect(info?.state).toBe('live');
+  });
+
+  it('streams and replays an adopted shell like any other', () => {
+    const { manager } = makeManager();
+    const remote = new FakePty({ shell: 'ssh', cwd: '', cols: 80, rows: 24 });
+    manager.adopt('ssh:1', remote, 'root@host');
+    remote.emit('motd\r\n');
+
+    const seen: string[] = [];
+    manager.onData('ssh:1', (d) => seen.push(d));
+    expect(seen.join('')).toContain('motd');     // scrollback replayed on subscribe
+
+    remote.emit('$ ');
+    expect(seen.join('')).toContain('$ ');
+  });
+
+  it('writes, resizes and kills an adopted shell', () => {
+    const { manager } = makeManager();
+    const remote = new FakePty({ shell: 'ssh', cwd: '', cols: 80, rows: 24 });
+    manager.adopt('ssh:1', remote, 'root@host');
+
+    manager.write('ssh:1', 'ls\r');
+    manager.resize('ssh:1', 120, 40);
+    expect(remote.written).toEqual(['ls\r']);
+    expect(remote.size).toEqual({ cols: 120, rows: 40 });
+
+    manager.kill('ssh:1');
+    expect(remote.killed).toBe(true);
+    expect(manager.list()).toHaveLength(0);
+  });
+
+  it('refuses to adopt over an id that is already taken', () => {
+    const { manager } = makeManager();
+    manager.adopt('ssh:1', new FakePty({ shell: 'ssh', cwd: '', cols: 80, rows: 24 }), 'a');
+    expect(() => manager.adopt('ssh:1', new FakePty({ shell: 'ssh', cwd: '', cols: 80, rows: 24 }), 'b'))
+      .toThrow(/already/i);
+  });
+
+  it('does not try to respawn an adopted shell on restart', () => {
+    const { manager, spawned } = makeManager();
+    const remote = new FakePty({ shell: 'ssh', cwd: '', cols: 80, rows: 24 });
+    manager.adopt('ssh:1', remote, 'root@host');
+    remote.exit(1);
+
+    manager.restart('ssh:1');
+
+    // A local shell would be respawned here. A remote one has no command to
+    // re-run: reconnecting is the renderer's job, through the ssh path.
+    expect(spawned).toHaveLength(0);
+    expect(manager.list().find((s) => s.sessionId === 'ssh:1')?.state).toBe('exited');
+  });
+});
+
+describe('PtyManager.ensureRoom', () => {
+  it('throws at the cap when nothing can be reaped, before anything is dialled', () => {
+    const { manager } = makeManager({ maxShells: 2, cwds: { s1: '/a', s2: '/b' } });
+    manager.create('s1');
+    manager.create('s2');
+    expect(() => manager.ensureRoom()).toThrow(/too many shells/i);
+  });
+
+  it('reaps an exited shell so a new one fits', () => {
+    const { manager, spawned } = makeManager({ maxShells: 2, cwds: { s1: '/a', s2: '/b' } });
+    manager.create('s1');
+    manager.create('s2');
+    spawned[0].exit(0);
+
+    expect(() => manager.ensureRoom()).not.toThrow();
+    expect(manager.list().map((s) => s.sessionId)).toEqual(['s2']);
+  });
+
+  it('counts adopted shells against the same cap', () => {
+    const { manager } = makeManager({ maxShells: 2, cwds: { s1: '/a' } });
+    manager.create('s1');
+    manager.adopt('ssh:1', new FakePty({ shell: 'ssh', cwd: '', cols: 80, rows: 24 }), 'root@host');
+    expect(() => manager.ensureRoom()).toThrow(/too many shells/i);
+  });
+});
+
+describe('ShellInfo.label and kind', () => {
+  it('labels a local terminal with its directory and marks it local', () => {
+    const { manager } = makeManager();
+    manager.createTerminal('term:1', '/proj/api');
+    expect(manager.list()[0].label).toBe('/proj/api');
+    expect(manager.list()[0].kind).toBe('local');
+  });
+
+  it('lets a caller tell remote shells from local ones', () => {
+    // The home screen adopts unclaimed LOCAL shells into a terminals tab. A
+    // remote one must not be swept up that way: it belongs to the Connection tab.
+    const { manager } = makeManager();
+    manager.createTerminal('term:1', '/proj/api');
+    manager.adopt('ssh:1', new FakePty({ shell: 'ssh', cwd: '', cols: 80, rows: 24 }), 'root@host');
+    expect(manager.list().filter((s) => s.kind === 'local').map((s) => s.sessionId))
+      .toEqual(['term:1']);
+    expect(manager.list().filter((s) => s.kind === 'ssh').map((s) => s.sessionId))
+      .toEqual(['ssh:1']);
   });
 });

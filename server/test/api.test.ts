@@ -98,6 +98,29 @@ describe('session routes', () => {
     expect(instances[0].interrupted).toBe(true);
   });
 
+  it('409s a follow-up to a session that has already ended', async () => {
+    const agentId = await createTestAgent();
+    const { id } = (await (await post('/api/sessions', { agentId, prompt: 'go' })).json()) as { id: string };
+    await tick();
+    instances[0].end();
+    await tick();
+    const res = await post(`/api/sessions/${id}/say`, { text: 'too late' });
+    expect(res.status).toBe(409);
+  });
+
+  it('409s a second stop rather than reporting another clean shutdown', async () => {
+    const agentId = await createTestAgent();
+    const { id } = (await (await post('/api/sessions', { agentId, prompt: 'go' })).json()) as { id: string };
+    await tick();
+    expect((await post(`/api/sessions/${id}/stop`)).status).toBe(204);
+    await tick();
+    expect((await post(`/api/sessions/${id}/stop`)).status).toBe(409);
+  });
+
+  it('404s a follow-up to a session that never existed', async () => {
+    expect((await post('/api/sessions/nope/say', { text: 'hi' })).status).toBe(404);
+  });
+
   it('409s a permission decision whose requestId is unknown or already settled', async () => {
     const agentId = await createTestAgent();
     const { id } = (await (await post('/api/sessions', { agentId, prompt: 'go' })).json()) as { id: string };

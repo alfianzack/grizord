@@ -49,6 +49,11 @@ describe('agent repository', () => {
     expect(getAgent(db, created.id)).toBeNull();
   });
 
+  it('rejects a permission mode that would suppress permission cards at the db level', () => {
+    expect(() => createAgent(db, { ...input, permissionMode: 'bypassPermissions' as never }))
+      .toThrow(/CHECK constraint/i);
+  });
+
   it('returns null for an unknown id', () => {
     expect(getAgent(db, 'nope')).toBeNull();
   });

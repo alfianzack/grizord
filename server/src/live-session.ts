@@ -107,12 +107,27 @@ export class LiveSession {
     void this.#consume();
   }
 
-  say(text: string): void {
+  /** True once the session has reached a terminal state. */
+  get ended(): boolean {
+    return this.#finished;
+  }
+
+  /**
+   * False when the session has already ended: PushQueue.push is a no-op on a
+   * closed queue, so accepting the message would silently discard it.
+   */
+  say(text: string): boolean {
+    if (this.#finished) return false;
     this.#input.push(userMessage(text));
     if (this.#state === 'awaiting_input') this.#setState('running');
+    return true;
   }
 
   async stop(): Promise<void> {
+    // A second stop must not re-enter: #setState('stopping') would drag a
+    // finished session back to a live state and #finish would append another
+    // terminal event.
+    if (this.#finished) return;
     // EVERY parked permission MUST be settled before interrupting. Interrupting
     // while the SDK awaits an unsettled promise wedges the session forever, and
     // there may be several outstanding at once.
@@ -291,6 +306,9 @@ export class LiveSession {
   }
 
   #finish(state: 'done' | 'error', errorText: string | null): void {
+    // Exactly one terminal event and one ended_at per session.
+    if (this.#finished) return;
+    this.#finished = true;
     // Unpark path 3 covers stop(); this covers the other way a session can
     // end while permissions/questions are still outstanding (e.g. the SDK
     // stream throwing). Settle every one of them as a deny rather than

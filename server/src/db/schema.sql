@@ -6,7 +6,10 @@ CREATE TABLE IF NOT EXISTS agent (
   system_prompt    TEXT,
   model            TEXT NOT NULL,
   disallowed_tools TEXT NOT NULL,
-  permission_mode  TEXT NOT NULL,
+  -- acceptEdits and bypassPermissions auto-approve tool calls, which would
+  -- suppress the permission cards Rowan exists for. NOTE: openDb uses CREATE
+  -- TABLE IF NOT EXISTS, so this only constrains newly created databases.
+  permission_mode  TEXT NOT NULL CHECK (permission_mode IN ('default', 'plan')),
   max_turns        INTEGER,
   created_at       INTEGER NOT NULL,
   updated_at       INTEGER NOT NULL

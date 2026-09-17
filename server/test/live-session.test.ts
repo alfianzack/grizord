@@ -184,6 +184,29 @@ describe('LiveSession controls', () => {
     expect(dropped).toEqual([sessionId]);
   });
 
+  it('refuses a follow-up on an ended session instead of discarding it', async () => {
+    live.start();
+    await tick();
+    expect(live.say('still listening?')).toBe(true);
+    await live.stop();
+    expect(live.say('too late')).toBe(false);
+    expect(instances[0].sentMessages).toHaveLength(2);
+  });
+
+  it('is idempotent on a second stop: one terminal event, one ended_at', async () => {
+    live.start();
+    await tick();
+    await live.stop();
+    const after = getSession(db, sessionId)!;
+    const terminal = listEvents(db, sessionId, 0).filter((e) => e.type === 'state');
+    await live.stop();
+    await tick();
+    const again = getSession(db, sessionId)!;
+    expect(again.state).toBe('done');
+    expect(again.endedAt).toBe(after.endedAt);
+    expect(listEvents(db, sessionId, 0).filter((e) => e.type === 'state')).toEqual(terminal);
+  });
+
   it('interrupts and closes on stop', async () => {
     live.start();
     await tick();

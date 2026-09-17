@@ -21,5 +21,22 @@ process.on('warning', (w: Error & { code?: string }) => {
 });
 
 const port = Number(process.env.PORT ?? 8787);
-serve({ fetch: createApp({ db, bus, supervisor }).fetch, port });
+const server = serve({ fetch: createApp({ db, bus, supervisor }).fetch, port });
+
+// Ctrl-C would otherwise orphan every SDK child process. stopAll() settles any
+// parked permission and interrupts each query before we exit.
+let shuttingDown = false;
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`\n${signal} received, stopping live sessions...`);
+    void supervisor.stopAll()
+      .catch((err: unknown) => console.error('stopAll failed:', err))
+      .finally(() => {
+        server.close();
+        process.exit(0);
+      });
+  });
+}
 console.log(`Rowan backend listening on http://localhost:${port}`);

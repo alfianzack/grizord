@@ -21,18 +21,27 @@ export function streamRoutes(db: Database, bus: Bus): Hono {
 
   app.get('/stream', (c) => {
     const encoder = new TextEncoder();
+    // Cleanup must not hang entirely off the request signal: a consumer that
+    // cancels the reader (or a runtime that tears the stream down without
+    // aborting the request) would otherwise leave the bus subscription behind.
+    let off: (() => void) | null = null;
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         for (const s of listSessionSummaries(db)) {
           controller.enqueue(encoder.encode(frame(null, s)));
         }
-        const off = bus.onSummary((s: SessionSummary) => {
+        off = bus.onSummary((s: SessionSummary) => {
           controller.enqueue(encoder.encode(frame(null, s)));
         });
         c.req.raw.signal.addEventListener('abort', () => {
-          off();
+          off?.();
+          off = null;
           try { controller.close(); } catch { /* already closed */ }
         });
+      },
+      cancel() {
+        off?.();
+        off = null;
       },
     });
     return new Response(body, { headers: SSE_HEADERS });
@@ -41,6 +50,7 @@ export function streamRoutes(db: Database, bus: Bus): Hono {
   app.get('/sessions/:id/stream', (c) => {
     const id = c.req.param('id');
     if (!getSession(db, id)) return c.text('not found', 404);
+    let off: (() => void) | null = null;
 
     const lastEventId = c.req.header('last-event-id');
     const after = Number(lastEventId ?? c.req.query('after') ?? 0) || 0;
@@ -51,7 +61,7 @@ export function streamRoutes(db: Database, bus: Bus): Hono {
         for (const e of listEvents(db, id, after)) {
           controller.enqueue(encoder.encode(frame(e.seq, e)));
         }
-        const off = bus.onEvent(id, (e: RowanEvent) => {
+        off = bus.onEvent(id, (e: RowanEvent) => {
           // Partial messages are live-only: never persisted, so never replayed
           // and never carrying an id that a Last-Event-ID cursor could land on.
           if (e.type === 'stream_event') {
@@ -62,9 +72,14 @@ export function streamRoutes(db: Database, bus: Bus): Hono {
           controller.enqueue(encoder.encode(frame(e.seq, e)));
         });
         c.req.raw.signal.addEventListener('abort', () => {
-          off();
+          off?.();
+          off = null;
           try { controller.close(); } catch { /* already closed */ }
         });
+      },
+      cancel() {
+        off?.();
+        off = null;
       },
     });
     return new Response(body, { headers: SSE_HEADERS });

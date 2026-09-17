@@ -1,0 +1,110 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { getBridge } from '@/lib/bridge';
+
+/**
+ * One xterm.js terminal bound to one session's shell.
+ *
+ * xterm is imported dynamically: it touches `document` at module scope, so a
+ * static import breaks the Next production build during prerender.
+ */
+export function TerminalPane({ sessionId }: { sessionId: string }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [exited, setExited] = useState<number | null>(null);
+
+  useEffect(() => {
+    const bridge = getBridge();
+    const host = hostRef.current;
+    if (!bridge || !host) return;
+
+    let disposed = false;
+    let unsubscribe: (() => void) | null = null;
+    let cleanupTerm: (() => void) | null = null;
+
+    void (async () => {
+      const [{ Terminal }, { FitAddon }] = await Promise.all([
+        import('@xterm/xterm'),
+        import('@xterm/addon-fit'),
+      ]);
+      if (disposed) return;
+
+      const term = new Terminal({
+        fontFamily: 'ui-monospace, Consolas, monospace',
+        fontSize: 12,
+        cursorBlink: true,
+        scrollback: 5000,
+        theme: { background: '#0b0d10', foreground: '#e6e9ee' },
+      });
+      const fit = new FitAddon();
+      term.loadAddon(fit);
+      term.open(host);
+
+      const applyFit = () => {
+        try {
+          fit.fit();
+          bridge.pty.resize(sessionId, term.cols, term.rows);
+        } catch { /* host not laid out yet */ }
+      };
+
+      try {
+        await bridge.pty.create(sessionId);
+      } catch (e) {
+        if (!disposed) setError(e instanceof Error ? e.message : String(e));
+        term.dispose();
+        return;
+      }
+      if (disposed) { term.dispose(); return; }
+
+      // subscribe() replays the scrollback first, so a remount is not blank.
+      unsubscribe = bridge.pty.subscribe(
+        sessionId,
+        (chunk) => term.write(chunk),
+        (code) => setExited(code),
+      );
+      term.onData((d) => bridge.pty.write(sessionId, d));
+
+      applyFit();
+      const ro = new ResizeObserver(applyFit);
+      ro.observe(host);
+
+      cleanupTerm = () => { ro.disconnect(); term.dispose(); };
+    })();
+
+    return () => {
+      disposed = true;
+      unsubscribe?.();
+      cleanupTerm?.();
+    };
+  }, [sessionId]);
+
+  if (error) {
+    return (
+      <div className="flex h-full items-center justify-center p-3 text-center text-xs text-[var(--color-err)]">
+        {error}
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative h-full">
+      <div ref={hostRef} className="h-full" />
+      {exited !== null && (
+        <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/70 px-2 py-1 text-xs">
+          <span className="text-[var(--color-muted)]">shell exited ({exited})</span>
+          <button
+            type="button"
+            onClick={() => {
+              setExited(null);
+              void getBridge()?.pty.restart(sessionId);
+            }}
+            className="rounded border border-[var(--color-border)] px-2 py-0.5"
+          >
+            restart
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -2,10 +2,12 @@
   "name": "@rowan/desktop",
   "version": "0.0.0",
   "private": true,
-  "main": "src/main.cjs",
+  "main": "dist/main.js",
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "start": "npm run build && electron ."
   },
   "dependencies": {
     "@rowan/shared": "*",

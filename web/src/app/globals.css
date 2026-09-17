@@ -1,19 +1,30 @@
 @import "tailwindcss";
 
+/**
+ * Orange on near-black. The chrome is warm; terminal panes set their own
+ * background to true black in TerminalPane, so a shell looks like a shell
+ * rather than like a widget.
+ */
 @theme {
-  --color-bg: #0b0d10;
-  --color-panel: #14171c;
-  --color-border: #232830;
-  --color-text: #e6e9ee;
-  --color-muted: #8b94a3;
-  --color-accent: #6ea8fe;
-  --color-run: #4ade80;
-  --color-wait: #fbbf24;
-  --color-err: #f87171;
+  --color-bg: #0b0b0c;
+  --color-panel: #141210;
+  --color-border: #2a231c;
+  --color-text: #ece6df;
+  --color-muted: #9a8f84;
+  --color-accent: #ff8c1a;
+  --color-run: #ffb454;
+  --color-wait: #ffd27a;
+  --color-err: #ff5c5c;
 }
 
 body {
   background: var(--color-bg);
   color: var(--color-text);
   font-family: ui-sans-serif, system-ui, sans-serif;
+}
+
+/* The terminal owns its own surface. */
+.xterm,
+.xterm-viewport {
+  background: #000 !important;
 }

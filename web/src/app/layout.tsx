@@ -12,13 +12,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <Providers>
           <header className="flex items-center gap-4 border-b border-[var(--color-border)] px-6 py-3">
             <Link href="/" className="font-semibold tracking-tight">rowan</Link>
-            <nav className="flex gap-4 text-sm text-[var(--color-muted)]">
-              <Link href="/">Dashboard</Link>
-              <Link href="/agents">Agents</Link>
-            </nav>
             <Link
               href="/sessions/new"
-              className="ml-auto rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-black"
+              className="ml-auto rounded border border-[var(--color-border)] px-3 py-1.5 text-sm text-[var(--color-muted)]"
             >
               + New session
             </Link>

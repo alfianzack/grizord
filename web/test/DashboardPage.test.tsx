@@ -18,7 +18,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: { ...actual.api, decidePermission, answerQuestion } };
 });
 
-import DashboardPage from '@/app/page';
+import DashboardPage from '@/app/sessions/page';
 
 function summary(over: Partial<SessionSummary>): SessionSummary {
   return {

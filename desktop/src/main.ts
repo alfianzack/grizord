@@ -218,7 +218,7 @@ async function boot() {
     if (!url.startsWith('app://')) e.preventDefault();
   });
 
-  await win.loadURL('app://rowan/grid');
+  await win.loadURL('app://rowan/');
   win.show();
   console.log('[rowan] window shown, ui root:', root);
 }

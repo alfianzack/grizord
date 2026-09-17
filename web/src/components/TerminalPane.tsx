@@ -35,7 +35,8 @@ export function TerminalPane({ sessionId }: { sessionId: string }) {
         fontSize: 12,
         cursorBlink: true,
         scrollback: 5000,
-        theme: { background: '#0b0d10', foreground: '#e6e9ee' },
+        // Independent of the app tokens: a terminal should look like a terminal.
+        theme: { background: '#000000', foreground: '#d8d8d8', cursor: '#ff8c1a' },
       });
       const fit = new FitAddon();
       term.loadAddon(fit);

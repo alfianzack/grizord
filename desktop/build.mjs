@@ -1,5 +1,5 @@
 import * as esbuild from 'esbuild';
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, cpSync, existsSync, rmSync } from 'node:fs';
 
 /**
  * Bundles Electron main together with the server source. esbuild rather than tsc
@@ -14,6 +14,9 @@ import { copyFileSync, mkdirSync } from 'node:fs';
  */
 const external = ['electron', 'node-pty', 'better-sqlite3'];
 
+// Wipe first: leftovers from an earlier build would otherwise ship inside the
+// installer as dead code.
+rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist', { recursive: true });
 
 await esbuild.build({
@@ -46,3 +49,12 @@ await esbuild.build({
 
 copyFileSync('../server/src/db/schema.sql', 'dist/schema.sql');
 console.log('copied schema.sql next to the bundle');
+
+// The packaged app has no repo around it, so the exported UI ships inside dist.
+if (existsSync('../web/out')) {
+  rmSync('dist/ui', { recursive: true, force: true });
+  cpSync('../web/out', 'dist/ui', { recursive: true });
+  console.log('staged the UI export into dist/ui');
+} else {
+  console.warn('web/out not found — run `npm run build --workspace web` before packaging');
+}

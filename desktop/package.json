@@ -1,6 +1,6 @@
 {
   "name": "@rowan/desktop",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "main": "dist/main.mjs",
   "scripts": {
@@ -8,17 +8,55 @@
     "typecheck": "tsc --noEmit",
     "build": "node build.mjs",
     "start": "npm run build && electron .",
-    "pretest": "node ../scripts/abi.mjs node"
+    "pretest": "node ../scripts/abi.mjs node",
+    "pack": "node ../scripts/abi.mjs electron && npm run build --workspace @rowan/web && npm run build && electron-builder --win --publish never"
   },
   "dependencies": {
-    "@rowan/shared": "*",
-    "esbuild": "^0.24.2",
+    "better-sqlite3": "^11.10.0",
     "node-pty": "^1.0.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "electron": "^33.0.0",
+    "electron": "33.4.11",
+    "electron-builder": "^25.1.8",
     "typescript": "^5.6.0",
-    "vitest": "^3.0.0"
+    "vitest": "^3.0.0",
+    "@rowan/shared": "*",
+    "esbuild": "^0.24.2"
+  },
+  "description": "Rowan — terminals and Claude agent sessions",
+  "author": "fahmi",
+  "build": {
+    "appId": "com.suryasoft.rowan",
+    "productName": "Rowan",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Rowan"
+    },
+    "electronVersion": "33.4.11",
+    "npmRebuild": false
   }
 }

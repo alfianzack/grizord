@@ -82,13 +82,6 @@ export function TabBar({
       >
         +
       </button>
-      <button
-        type="button"
-        onClick={() => onAdd('agents')}
-        className="shrink-0 rounded px-2 py-1.5 text-xs text-[#5c3a0d] hover:bg-[#0e0c0b] hover:text-[var(--color-text)]"
-      >
-        + agents
-      </button>
     </div>
   );
 }

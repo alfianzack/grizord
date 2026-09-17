@@ -58,6 +58,29 @@ hooks pick their transport from whether the Electron bridge is present:
 npm run dev:server && npm run dev:web    # browser, no terminals
 ```
 
+## Build a Windows installer
+
+```bash
+npm run pack --workspace desktop
+```
+
+Produces `desktop/release/Rowan Setup <version>.exe` — an NSIS installer that
+lets you choose the install directory and makes a desktop shortcut. The app
+stores its database in `%APPDATA%/Rowan`.
+
+Two things the packaging depends on, both easy to break:
+
+- **`npmRebuild` is off.** `node-pty` loads under Electron's ABI as shipped, and
+  `better-sqlite3` is swapped to the Electron binary by `scripts/abi.mjs` before
+  packaging. Letting electron-builder rebuild from source fails — winpty's build
+  script needs a toolchain that is not here — and is unnecessary.
+- **`@rowan/shared` is a devDependency, not a dependency.** It is types-only and
+  erased at build time; as a workspace link outside `desktop/` it cannot be
+  packaged, and listing it as a runtime dependency breaks the build.
+
+After packaging, `scripts/abi.mjs` has left the Node binary swapped out. Run
+`npm test` (which switches it back) before expecting the suites to pass.
+
 ## Native modules
 
 `better-sqlite3` is a native module, and Node 24 and Electron 33 need different

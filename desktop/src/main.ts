@@ -248,6 +248,10 @@ async function boot() {
   console.log('[rowan] window shown, ui root:', root);
 }
 
+// Otherwise userData lands in AppData/Roaming/@rowan/desktop — the npm package
+// name leaking into a path the operator sees. Must be set before the app is ready.
+app.setName('Rowan');
+
 // Must be declared before the app is ready.
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },

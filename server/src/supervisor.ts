@@ -17,12 +17,15 @@ export interface StartInput {
 
 export class Supervisor {
   #live = new Map<string, LiveSession>();
+  private db: Database;
+  private bus: Bus;
+  private queryFn: QueryFn;
 
-  constructor(
-    private db: Database,
-    private bus: Bus,
-    private queryFn: QueryFn,
-  ) {}
+  constructor(db: Database, bus: Bus, queryFn: QueryFn) {
+    this.db = db;
+    this.bus = bus;
+    this.queryFn = queryFn;
+  }
 
   get(id: string): LiveSession | undefined {
     return this.#live.get(id);

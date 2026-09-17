@@ -1,0 +1,58 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import type { RowanEvent } from '@rowan/shared';
+import { API_BASE } from './api';
+
+/** Pull the text out of an Anthropic content_block_delta, if that is what this is. */
+function deltaText(payload: Record<string, unknown>): string {
+  const event = payload.event as Record<string, unknown> | null | undefined;
+  if (!event || event.type !== 'content_block_delta') return '';
+  const delta = event.delta as Record<string, unknown> | undefined;
+  if (!delta || delta.type !== 'text_delta') return '';
+  return typeof delta.text === 'string' ? delta.text : '';
+}
+
+/**
+ * Durable events arrive with a monotonic seq and are replayed on reconnect.
+ * stream_event carries token deltas, is live-only, and its seq is meaningless —
+ * so it is accumulated into liveText and never pushed into events.
+ */
+export function useSessionStream(sessionId: string): {
+  events: RowanEvent[];
+  liveText: string;
+  connected: boolean;
+} {
+  const [events, setEvents] = useState<RowanEvent[]>([]);
+  const [liveText, setLiveText] = useState('');
+  const [connected, setConnected] = useState(false);
+  const seen = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    seen.current = new Set();
+    setEvents([]);
+    setLiveText('');
+
+    const es = new EventSource(`${API_BASE}/api/sessions/${sessionId}/stream`);
+    es.onopen = () => setConnected(true);
+    es.onerror = () => setConnected(false);
+    es.onmessage = (e) => {
+      const ev = JSON.parse(e.data) as RowanEvent;
+
+      if (ev.type === 'stream_event') {
+        const text = deltaText(ev.payload);
+        if (text) setLiveText((prev) => prev + text);
+        return;
+      }
+
+      if (seen.current.has(ev.seq)) return;
+      seen.current.add(ev.seq);
+      // The durable message supersedes whatever was being typed.
+      setLiveText('');
+      setEvents((prev) => [...prev, ev].sort((a, b) => a.seq - b.seq));
+    };
+    return () => es.close();
+  }, [sessionId]);
+
+  return { events, liveText, connected };
+}

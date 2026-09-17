@@ -2,8 +2,11 @@
   "name": "rowan",
   "private": true,
   "type": "module",
-  "workspaces": ["shared", "server"],
+  "workspaces": ["shared", "server", "web"],
   "scripts": {
-    "test": "npm run test --workspace server"
+    "dev": "npm run dev --workspace server & npm run dev --workspace web",
+    "dev:server": "npm run dev --workspace server",
+    "dev:web": "npm run dev --workspace web",
+    "test": "npm test --workspace server && npm test --workspace web"
   }
 }

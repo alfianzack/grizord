@@ -4,3 +4,5 @@ dist/
 *.db-journal
 .env
 .superpowers/
+*.tsbuildinfo
+.next/

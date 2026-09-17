@@ -16,6 +16,17 @@ export interface GridItem {
   id: string;
   title: string;
   subtitle?: string;
+  /**
+   * Overrides the pane's default "restart in place" on exit.
+   *
+   * Omitted: the pane falls back to `bridge.pty.restart`, right for a local
+   * shell. A function: used instead, labeled "reconnect" — a remote shell has
+   * no command to re-run, so ConnectionsTab wires this to kill the dead pane
+   * and connect the same connection again. `null`: no control at all — used
+   * when a remote pane's connection cannot be resolved, since a button that
+   * cannot work must not be shown.
+   */
+  onRestart?: (() => void) | null;
 }
 
 function columnsFor(n: number): string {
@@ -105,7 +116,7 @@ export function TerminalGrid({
               </button>
             </header>
             <div className="min-h-0 flex-1 bg-[var(--terminal-bg)] p-1">
-              <TerminalPane sessionId={item.id} />
+              <TerminalPane sessionId={item.id} onRestart={item.onRestart} />
             </div>
           </section>
         );

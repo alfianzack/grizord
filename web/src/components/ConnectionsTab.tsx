@@ -15,9 +15,26 @@ type Mode =
   | { kind: 'delete'; connection: Connection }
   | { kind: 'password'; connection: Connection };
 
+/** A remote pane this tab has open, tracked well enough to reconnect it. */
+interface OpenPane {
+  id: string;
+  title: string;
+  /**
+   * The connection that opened this pane, when known directly — set the
+   * moment `connect()` succeeds. Null for a pane recovered from `pty.list()`
+   * after a reload, which never went through this component's own connect().
+   */
+  connectionId: string | null;
+}
+
+/** `user@host:port`, matching the label main assigns a remote shell. */
+function labelFor(c: Connection): string {
+  return `${c.username}@${c.host}:${c.port}`;
+}
+
 export function ConnectionsTab({ desktop }: { desktop: boolean }) {
   const [connections, setConnections] = useState<Connection[]>([]);
-  const [open, setOpen] = useState<GridItem[]>([]);
+  const [open, setOpen] = useState<OpenPane[]>([]);
   const [mode, setMode] = useState<Mode>({ kind: 'idle' });
   const [busyId, setBusyId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -51,7 +68,10 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
         const known = new Set(prev.map((i) => i.id));
         const adopted = shells
           .filter((s) => s.kind === 'ssh' && !known.has(s.sessionId))
-          .map((s) => ({ id: s.sessionId, title: s.label }));
+          // connectionId is resolved lazily (see reconnectableId below) against
+          // whatever `connections` holds at reconnect time, rather than here —
+          // this effect can run before refresh() has loaded that list.
+          .map((s) => ({ id: s.sessionId, title: s.label, connectionId: null }));
         return adopted.length === 0 ? prev : [...prev, ...adopted];
       });
     });
@@ -64,7 +84,7 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
     setBusyId(c.id);
     try {
       const { terminalId, label } = await ssh.connect(c.id, password);
-      setOpen((prev) => [...prev, { id: terminalId, title: label }]);
+      setOpen((prev) => [...prev, { id: terminalId, title: label, connectionId: c.id }]);
       setMode({ kind: 'idle' });
       setTyped('');
     } catch (e) {
@@ -73,6 +93,30 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
       setBusyId(null);
     }
   }, []);
+
+  /**
+   * The connection that opened a pane — known directly, or resolved by
+   * matching the pane's label against the saved connections list for a pane
+   * recovered from `pty.list()`. Null when neither resolves, e.g. the
+   * connection was deleted while the shell was still open.
+   */
+  const reconnectableId = useCallback((pane: OpenPane): string | null => {
+    if (pane.connectionId) return pane.connectionId;
+    return connections.find((c) => labelFor(c) === pane.title)?.id ?? null;
+  }, [connections]);
+
+  /** Kills the dead pane and dials the same connection again. */
+  const reconnect = useCallback((pane: OpenPane) => {
+    const connectionId = reconnectableId(pane);
+    if (!connectionId) {
+      setError('that connection no longer exists — reopen it from the connections list.');
+      return;
+    }
+    setOpen((prev) => prev.filter((i) => i.id !== pane.id));
+    void getBridge()?.pty.kill(pane.id);
+    const conn = connections.find((c) => c.id === connectionId);
+    if (conn) void connect(conn);
+  }, [connections, connect, reconnectableId]);
 
   function start(c: Connection) {
     // A connection with no saved password needs one for this attempt only; it is
@@ -274,7 +318,17 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
           No open connections. Click a saved connection to open a remote shell.
         </p>
       ) : (
-        <TerminalGrid items={open} onClose={closePane} />
+        <TerminalGrid
+          items={open.map((pane): GridItem => {
+            const connectionId = reconnectableId(pane);
+            return {
+              id: pane.id,
+              title: pane.title,
+              onRestart: connectionId ? () => reconnect(pane) : null,
+            };
+          })}
+          onClose={closePane}
+        />
       )}
     </div>
   );

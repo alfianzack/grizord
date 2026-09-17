@@ -4,8 +4,17 @@ import userEvent from '@testing-library/user-event';
 import type { Connection } from '@rowan/shared';
 
 vi.mock('@/components/TerminalPane', () => ({
-  TerminalPane: ({ sessionId }: { sessionId: string }) => (
-    <div data-testid="terminal-pane">{sessionId}</div>
+  TerminalPane: ({ sessionId, onRestart }: { sessionId: string; onRestart?: (() => void) | null }) => (
+    <div data-testid="terminal-pane">
+      {sessionId}
+      {/* A remote pane must never show a control that does nothing: onRestart
+       * is either a working reconnect or explicitly null (no button at all) —
+       * never the default bridge.pty.restart, which is inert for an adopted
+       * shell. */}
+      {onRestart && (
+        <button type="button" onClick={onRestart}>{`reconnect ${sessionId}`}</button>
+      )}
+    </div>
   ),
 }));
 
@@ -245,6 +254,39 @@ describe('ConnectionsTab', () => {
 
     expect(ssh.remove).toHaveBeenCalledTimes(1);
     release();
+  });
+
+  it('reconnects a remote pane through its connection when its dead control is clicked', async () => {
+    // PtyManager.restart is inert for an adopted (remote) shell — there is no
+    // command to re-run — so the default restart button would be a control
+    // that does nothing on the normal end of every remote session. The pane
+    // must instead carry its connectionId and wire a real reconnect.
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
+    await screen.findByTestId('terminal-pane');
+
+    ssh.connect.mockClear();
+    pty.kill.mockClear();
+    await userEvent.click(screen.getByRole('button', { name: /reconnect ssh:1/i }));
+
+    expect(pty.kill).toHaveBeenCalledWith('ssh:1');
+    expect(ssh.connect).toHaveBeenCalledWith('c1', undefined);
+  });
+
+  it('reconnects a re-adopted remote pane by matching its label to a saved connection', async () => {
+    // A pane recovered from pty.list() after a reload never went through this
+    // component's own connect(), so it starts with no known connectionId. It
+    // must still resolve one — from the saved connections list — rather than
+    // showing a reconnect control that can never work.
+    pty.list.mockResolvedValue([
+      { sessionId: 'ssh:old', state: 'live', cwd: '', label: 'root@10.0.0.5:22', kind: 'ssh', isTerminal: true },
+    ]);
+    render(<ConnectionsTab desktop />);
+    await screen.findByTestId('terminal-pane');
+
+    await userEvent.click(await screen.findByRole('button', { name: /reconnect ssh:old/i }));
+
+    expect(ssh.connect).toHaveBeenCalledWith('c1', undefined);
   });
 
   it('tells a browser user that connections need the desktop app', () => {

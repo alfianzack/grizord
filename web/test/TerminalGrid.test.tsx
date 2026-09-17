@@ -12,13 +12,18 @@ const mounts: string[] = [];
 const unmounts: string[] = [];
 
 vi.mock('@/components/TerminalPane', () => ({
-  TerminalPane: ({ sessionId }: { sessionId: string }) => {
+  TerminalPane: ({ sessionId, onRestart }: { sessionId: string; onRestart?: (() => void) | null }) => {
     const { useEffect } = require('react') as typeof import('react');
     useEffect(() => {
       mounts.push(sessionId);
       return () => { unmounts.push(sessionId); };
     }, [sessionId]);
-    return <div data-testid="terminal-pane">{sessionId}</div>;
+    return (
+      <div data-testid="terminal-pane">
+        {sessionId}
+        {onRestart && <button type="button" onClick={onRestart}>{`restart ${sessionId}`}</button>}
+      </div>
+    );
   },
 }));
 
@@ -115,5 +120,12 @@ describe('TerminalGrid', () => {
   it('uses a single column for a single-item grid', () => {
     const { container } = render(<TerminalGrid items={[items[0]]} onClose={() => {}} />);
     expect(container.querySelector('.grid-cols-1')).toBeTruthy();
+  });
+
+  it('forwards a per-item onRestart override down to the pane', async () => {
+    const onRestart = vi.fn();
+    render(<TerminalGrid items={[{ ...items[0], onRestart }]} onClose={() => {}} />);
+    await userEvent.click(screen.getByText('restart a'));
+    expect(onRestart).toHaveBeenCalledTimes(1);
   });
 });

@@ -6,7 +6,7 @@ import type { PendingRequest } from '@rowan/shared';
 /** Bash reads better as a command line; everything else as labelled fields. */
 function InputView({ input }: { input: Record<string, unknown> }) {
   const command = typeof input.command === 'string' ? input.command : null;
-  const rest = Object.entries(input).filter(([k]) => k !== 'command');
+  const rest = Object.entries(input).filter(([k]) => k !== 'command' || command === null);
   return (
     <div className="space-y-2">
       {command !== null && (

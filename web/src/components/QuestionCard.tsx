@@ -14,6 +14,25 @@ export function QuestionCard({
   const questions = request.questions ?? [];
   const complete = questions.every((q) => answers[q.question]);
 
+  function toggle(question: string, label: string, multiSelect: boolean) {
+    setAnswers((a) => {
+      if (!multiSelect) {
+        return { ...a, [question]: label };
+      }
+      const current = a[question] ? a[question].split(', ') : [];
+      const next = current.includes(label)
+        ? current.filter((l) => l !== label)
+        : [...current, label];
+      const rest = { ...a };
+      if (next.length > 0) {
+        rest[question] = next.join(', ');
+      } else {
+        delete rest[question];
+      }
+      return rest;
+    });
+  }
+
   return (
     <section className="rounded-lg border border-[var(--color-accent)] bg-[var(--color-panel)] p-4">
       <header className="mb-3 text-sm font-semibold text-[var(--color-accent)]">
@@ -26,12 +45,14 @@ export function QuestionCard({
             <legend className="mb-2 text-sm">{q.question}</legend>
             <div className="flex flex-wrap gap-2">
               {q.options.map((o) => {
-                const selected = answers[q.question] === o.label;
+                const selected = q.multiSelect
+                  ? (answers[q.question]?.split(', ') ?? []).includes(o.label)
+                  : answers[q.question] === o.label;
                 return (
                   <button
                     key={o.label}
                     type="button"
-                    onClick={() => setAnswers((a) => ({ ...a, [q.question]: o.label }))}
+                    onClick={() => toggle(q.question, o.label, q.multiSelect)}
                     title={o.description}
                     className={`rounded border px-3 py-1.5 text-sm ${
                       selected

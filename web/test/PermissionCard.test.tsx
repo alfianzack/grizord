@@ -22,6 +22,17 @@ describe('PermissionCard', () => {
     expect(screen.getByText(/Remove stale artifacts/)).toBeInTheDocument();
   });
 
+  it('renders a non-string command and other non-string fields, never dropping them', () => {
+    const nonStringReq: PendingRequest = {
+      requestId: 'req-8', kind: 'permission', toolName: 'Bash',
+      input: { command: ['git', 'push', '--force'], retries: 3 },
+      questions: null, since: 0,
+    };
+    render(<PermissionCard request={nonStringReq} onDecide={vi.fn()} />);
+    expect(screen.getByText(/git.*push.*--force/)).toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
+  });
+
   it('passes the requestId when approving', async () => {
     const onDecide = vi.fn();
     render(<PermissionCard request={req} onDecide={onDecide} />);

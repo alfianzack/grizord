@@ -1,4 +1,5 @@
 import type { Database } from 'better-sqlite3';
+import { ulid } from 'ulid';
 import type { Agent, RowanEvent, RowanEventType, SessionState, SessionSummary } from '@rowan/shared';
 import { PushQueue } from './push-queue.ts';
 import { normalize } from './normalize.ts';
@@ -28,6 +29,8 @@ type PermissionResult =
   | { behavior: 'deny'; message: string };
 
 interface Park {
+  /** Identifies this request in events and in the operator's decision call. */
+  id: string;
   kind: 'permission' | 'question';
   toolName: string;
   input: Record<string, unknown>;
@@ -41,7 +44,14 @@ export class LiveSession {
   #input = new PushQueue<unknown>();
   #handle: QueryHandle | null = null;
   #state: SessionState = 'starting';
-  #park: Park | null = null;
+  /**
+   * Every outstanding canUseTool call, keyed by request id. Claude routinely
+   * emits several tool_use blocks in one assistant message, so two or more
+   * permission requests can be parked at the same time. A single field would
+   * strand all but the newest (the SDK would await a promise nobody can reach)
+   * and would let a decision aimed at one card settle a different call.
+   */
+  #parks = new Map<string, Park>();
 
   constructor(deps: LiveSessionDeps) {
     this.#deps = deps;
@@ -96,11 +106,10 @@ export class LiveSession {
   }
 
   async stop(): Promise<void> {
-    // A parked permission MUST be settled before interrupting. Interrupting
-    // while the SDK awaits an unsettled promise wedges the session forever.
-    // settle() itself clears #park (guarded by identity), so we don't null
-    // it here.
-    this.#park?.settle({ behavior: 'deny', message: 'Session stopped by operator' });
+    // EVERY parked permission MUST be settled before interrupting. Interrupting
+    // while the SDK awaits an unsettled promise wedges the session forever, and
+    // there may be several outstanding at once.
+    this.#settleAll('Session stopped by operator');
     this.#setState('stopping');
     try {
       await this.#handle?.interrupt();
@@ -109,28 +118,36 @@ export class LiveSession {
     this.#finish('done', null);
   }
 
-  resolvePermission(decision: 'allow' | 'deny', message = 'Denied by operator'): boolean {
-    const park = this.#park;
+  /** False when no permission is parked under that id (unknown or already settled). */
+  resolvePermission(
+    requestId: string,
+    decision: 'allow' | 'deny',
+    message = 'Denied by operator',
+  ): boolean {
+    const park = this.#parks.get(requestId);
     if (!park || park.kind !== 'permission') return false;
-    this.#record('permission_resolved', { toolName: park.toolName, decision, message });
+    this.#record('permission_resolved', {
+      requestId, toolName: park.toolName, decision, message,
+    });
     park.settle(
       decision === 'allow'
         ? { behavior: 'allow', updatedInput: park.input }
         : { behavior: 'deny', message },
     );
-    this.#setState('running');
+    this.#syncParkState();
     return true;
   }
 
-  resolveQuestion(answers: Record<string, string>): boolean {
-    const park = this.#park;
+  /** False when no question is parked under that id (unknown or already settled). */
+  resolveQuestion(requestId: string, answers: Record<string, string>): boolean {
+    const park = this.#parks.get(requestId);
     if (!park || park.kind !== 'question') return false;
-    this.#record('question_resolved', { answers });
+    this.#record('question_resolved', { requestId, answers });
     park.settle({
       behavior: 'allow',
       updatedInput: { questions: park.input.questions, answers },
     });
-    this.#setState('running');
+    this.#syncParkState();
     return true;
   }
 
@@ -140,9 +157,11 @@ export class LiveSession {
     signal: AbortSignal,
   ): Promise<PermissionResult> {
     const kind = toolName === 'AskUserQuestion' ? 'question' : 'permission';
+    const id = ulid();
     return new Promise<PermissionResult>((resolve) => {
       let settled = false;
       const park: Park = {
+        id,
         kind,
         toolName,
         input,
@@ -150,38 +169,54 @@ export class LiveSession {
           if (settled) return false;
           settled = true;
           signal.removeEventListener('abort', onAbort);
-          // Every settle path clears #park — but only if #park still refers
-          // to *this* park. That guard matters because by the time an
-          // abort/finish settle runs, the operator may already have
-          // resolved this same park (in which case #park is already null
-          // or points at a newer one) or a new tool call may have parked
-          // in the meantime.
-          if (this.#park === park) this.#park = null;
+          // Keyed by request id, so dropping this park never disturbs a sibling
+          // parked by a parallel tool_use block in the same assistant message.
+          this.#parks.delete(id);
           resolve(result);
           return true;
         },
       };
-      // Unpark path 2 of 3: the SDK gave up waiting. This must also clear
-      // #park and leave the session in a state that isn't a stale
-      // "awaiting decision" badge for a request that's already been denied.
+      // Unpark path 2 of 3: the SDK gave up waiting. This must also drop the
+      // park and leave the session in a state that isn't a stale "awaiting
+      // decision" badge for a request that's already been denied.
       const onAbort = () => {
         const didSettle = park.settle({
           behavior: 'deny',
           message: 'Aborted before the operator responded',
         });
-        if (didSettle) this.#setState('running');
+        if (didSettle) this.#syncParkState();
       };
       signal.addEventListener('abort', onAbort, { once: true });
 
-      this.#park = park;
+      this.#parks.set(id, park);
       if (kind === 'question') {
-        this.#record('question_request', { questions: input.questions ?? [] });
-        this.#setState('awaiting_input');
+        this.#record('question_request', { requestId: id, questions: input.questions ?? [] });
       } else {
-        this.#record('permission_request', { toolName, input });
-        this.#setState('awaiting_permission');
+        this.#record('permission_request', { requestId: id, toolName, input });
       }
+      this.#syncParkState();
     });
+  }
+
+  /** Settles every outstanding park as a deny. Returns the ones it actually settled. */
+  #settleAll(message: string): Park[] {
+    const parks = [...this.#parks.values()];
+    this.#parks.clear();
+    return parks.filter((p) => p.settle({ behavior: 'deny', message }));
+  }
+
+  /**
+   * The session's visible state is a function of what is still parked. With
+   * parallel tool calls one decision must not clear the badge while siblings
+   * still need one: the session stays awaiting_permission until no permission
+   * park remains.
+   */
+  #syncParkState(): void {
+    if (this.#state === 'stopping' || this.#state === 'done' || this.#state === 'error') return;
+    const parks = [...this.#parks.values()];
+    if (parks.some((p) => p.kind === 'permission')) this.#setState('awaiting_permission');
+    else if (parks.length) this.#setState('awaiting_input');
+    else this.#setState('running');
   }
 
   async #consume(): Promise<void> {
@@ -218,13 +253,10 @@ export class LiveSession {
 
   #finish(state: 'done' | 'error', errorText: string | null): void {
     // Unpark path 3 covers stop(); this covers the other way a session can
-    // end while a permission/question is still outstanding (e.g. the SDK
-    // stream throwing). Settle it as a deny — settle() clears #park itself
-    // — rather than abandoning the promise forever.
-    this.#park?.settle({
-      behavior: 'deny',
-      message: 'Session ended before the operator responded',
-    });
+    // end while permissions/questions are still outstanding (e.g. the SDK
+    // stream throwing). Settle every one of them as a deny rather than
+    // abandoning the promises forever.
+    this.#settleAll('Session ended before the operator responded');
     this.#state = state;
     patchSession(this.#deps.db, this.sessionId, {
       state, endedAt: Date.now(), errorText, currentActivity: null,

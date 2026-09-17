@@ -43,17 +43,20 @@ export function sessionRoutes(db: Database, supervisor: Supervisor): Hono {
     return c.body(null, 204);
   });
 
+  // requestId is mandatory: several tool calls can be parked at once, and
+  // resolving "whatever is parked" would approve the wrong one.
   app.post('/:id/permission', async (c) => {
     const live = supervisor.get(c.req.param('id'));
     if (!live) return c.text('session is not live', 404);
-    const { decision, message } = (await c.req.json()) as {
-      decision: 'allow' | 'deny'; message?: string;
+    const { requestId, decision, message } = (await c.req.json()) as {
+      requestId?: string; decision: 'allow' | 'deny'; message?: string;
     };
+    if (!requestId) return c.text('requestId is required', 400);
     if (decision !== 'allow' && decision !== 'deny') {
       return c.text('decision must be allow or deny', 400);
     }
-    if (!live.resolvePermission(decision, message)) {
-      return c.text('no permission request is parked on this session', 409);
+    if (!live.resolvePermission(requestId, decision, message)) {
+      return c.text(`no permission request ${requestId} is parked on this session`, 409);
     }
     return c.body(null, 204);
   });
@@ -61,10 +64,13 @@ export function sessionRoutes(db: Database, supervisor: Supervisor): Hono {
   app.post('/:id/question', async (c) => {
     const live = supervisor.get(c.req.param('id'));
     if (!live) return c.text('session is not live', 404);
-    const { answers } = (await c.req.json()) as { answers: Record<string, string> };
+    const { requestId, answers } = (await c.req.json()) as {
+      requestId?: string; answers: Record<string, string>;
+    };
+    if (!requestId) return c.text('requestId is required', 400);
     if (!answers) return c.text('answers is required', 400);
-    if (!live.resolveQuestion(answers)) {
-      return c.text('no question is parked on this session', 409);
+    if (!live.resolveQuestion(requestId, answers)) {
+      return c.text(`no question ${requestId} is parked on this session`, 409);
     }
     return c.body(null, 204);
   });

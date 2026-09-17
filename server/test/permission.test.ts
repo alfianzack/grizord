@@ -44,6 +44,13 @@ beforeEach(() => {
   live.start();
 });
 
+/** Request ids in the order their request events were recorded. */
+function requestIds(): string[] {
+  return listEvents(db, sessionId, 0)
+    .filter((e) => e.type === 'permission_request' || e.type === 'question_request')
+    .map((e) => e.payload.requestId as string);
+}
+
 function callCanUseTool(
   toolName = 'Bash',
   input: Record<string, unknown> = { command: 'rm -rf build/' },
@@ -64,7 +71,7 @@ describe('permission park', () => {
   it('resolves allow with updatedInput echoing the original input', async () => {
     const pending = callCanUseTool('Bash', { command: 'npm test' });
     await tick();
-    expect(live.resolvePermission('allow')).toBe(true);
+    expect(live.resolvePermission(requestIds()[0], 'allow')).toBe(true);
     await expect(pending).resolves.toEqual({
       behavior: 'allow',
       updatedInput: { command: 'npm test' },
@@ -74,7 +81,7 @@ describe('permission park', () => {
   it('resolves deny with the operator message', async () => {
     const pending = callCanUseTool();
     await tick();
-    live.resolvePermission('deny', 'do not delete that');
+    live.resolvePermission(requestIds()[0], 'deny', 'do not delete that');
     await expect(pending).resolves.toEqual({
       behavior: 'deny',
       message: 'do not delete that',
@@ -84,7 +91,7 @@ describe('permission park', () => {
   it('returns to running after a decision', async () => {
     void callCanUseTool();
     await tick();
-    live.resolvePermission('allow');
+    live.resolvePermission(requestIds()[0], 'allow');
     await tick();
     expect(getSession(db, sessionId)!.state).toBe('running');
   });
@@ -112,7 +119,7 @@ describe('permission park', () => {
   });
 
   it('reports false when nothing is parked', () => {
-    expect(live.resolvePermission('allow')).toBe(false);
+    expect(live.resolvePermission('01ANYIDATALL', 'allow')).toBe(false);
   });
 
   it('CRITICAL: an abort clears the park, so a later resolvePermission is a no-op', async () => {
@@ -127,7 +134,7 @@ describe('permission park', () => {
     const eventsBefore = listEvents(db, sessionId, 0);
     const stateBefore = getSession(db, sessionId)!.state;
 
-    expect(live.resolvePermission('allow')).toBe(false);
+    expect(live.resolvePermission(requestIds()[0], 'allow')).toBe(false);
     await tick();
 
     const eventsAfter = listEvents(db, sessionId, 0);
@@ -142,8 +149,81 @@ describe('permission park', () => {
     instances[0].fail(new Error('sdk exploded'));
     await tick();
     await expect(pending).resolves.toMatchObject({ behavior: 'deny' });
-    expect(live.resolvePermission('allow')).toBe(false);
+    expect(live.resolvePermission(requestIds()[0], 'allow')).toBe(false);
     expect(getSession(db, sessionId)!.state).toBe('error');
+  });
+});
+
+describe('parallel parks (two tool_use blocks in one assistant message)', () => {
+  it('keeps both requests reachable and settles each one independently', async () => {
+    const a = callCanUseTool('Bash', { command: 'npm test' });
+    const b = callCanUseTool('Read', { file_path: '/a/b.ts' });
+    await tick();
+
+    const [idA, idB] = requestIds();
+    expect(idA).toBeTruthy();
+    expect(idB).toBeTruthy();
+    expect(idA).not.toBe(idB);
+
+    let bSettled = false;
+    void b.then(() => { bSettled = true; });
+
+    // Approving A must settle A, with A's own input - not B's.
+    expect(live.resolvePermission(idA, 'allow')).toBe(true);
+    await expect(a).resolves.toEqual({
+      behavior: 'allow',
+      updatedInput: { command: 'npm test' },
+    });
+    await tick();
+    expect(bSettled).toBe(false);
+    // One outstanding permission remains, so the badge must stay up.
+    expect(getSession(db, sessionId)!.state).toBe('awaiting_permission');
+
+    expect(live.resolvePermission(idB, 'deny', 'not that file')).toBe(true);
+    await expect(b).resolves.toEqual({ behavior: 'deny', message: 'not that file' });
+    await tick();
+    expect(getSession(db, sessionId)!.state).toBe('running');
+  });
+
+  it('CRITICAL: stop() settles every outstanding park, not just the newest', async () => {
+    const a = callCanUseTool('Bash', { command: 'first' });
+    const b = callCanUseTool('Bash', { command: 'second' });
+    await tick();
+    await live.stop();
+    // If either promise were stranded the SDK would await it forever and the
+    // session could never end; these awaits would hang the test.
+    await expect(a).resolves.toMatchObject({ behavior: 'deny' });
+    await expect(b).resolves.toMatchObject({ behavior: 'deny' });
+    expect(getSession(db, sessionId)!.state).toBe('done');
+  });
+
+  it('settles every outstanding park when the stream fails', async () => {
+    const a = callCanUseTool('Bash', { command: 'first' });
+    const b = callCanUseTool('Bash', { command: 'second' });
+    await tick();
+    instances[0].fail(new Error('sdk exploded'));
+    await tick();
+    await expect(a).resolves.toMatchObject({ behavior: 'deny' });
+    await expect(b).resolves.toMatchObject({ behavior: 'deny' });
+  });
+
+  it('refuses an unknown or already-settled requestId', async () => {
+    const a = callCanUseTool();
+    await tick();
+    const [idA] = requestIds();
+    expect(live.resolvePermission('01NOTAREALREQUESTID', 'allow')).toBe(false);
+    expect(live.resolvePermission(idA, 'allow')).toBe(true);
+    // Stale: the same id a second time must not settle anything.
+    expect(live.resolvePermission(idA, 'allow')).toBe(false);
+    await a;
+  });
+
+  it('refuses to answer a permission park through the question path', async () => {
+    const a = callCanUseTool();
+    await tick();
+    expect(live.resolveQuestion(requestIds()[0], { q: 'a' })).toBe(false);
+    live.resolvePermission(requestIds()[0], 'deny');
+    await a;
   });
 });
 
@@ -166,7 +246,7 @@ describe('AskUserQuestion', () => {
   it('answers by echoing questions alongside the answers map', async () => {
     const pending = callCanUseTool('AskUserQuestion', { questions });
     await tick();
-    expect(live.resolveQuestion({ 'Which test runner?': 'vitest' })).toBe(true);
+    expect(live.resolveQuestion(requestIds()[0], { 'Which test runner?': 'vitest' })).toBe(true);
     await expect(pending).resolves.toEqual({
       behavior: 'allow',
       updatedInput: { questions, answers: { 'Which test runner?': 'vitest' } },

@@ -84,12 +84,60 @@ describe('session routes', () => {
     expect(instances[0].interrupted).toBe(true);
   });
 
-  it('409s a permission decision when nothing is parked', async () => {
+  it('409s a permission decision whose requestId is unknown or already settled', async () => {
+    const agentId = await createTestAgent();
+    const { id } = (await (await post('/api/sessions', { agentId, prompt: 'go' })).json()) as { id: string };
+    await tick();
+    const res = await post(`/api/sessions/${id}/permission`, {
+      requestId: '01NOTAREALREQUESTID', decision: 'allow',
+    });
+    expect(res.status).toBe(409);
+  });
+
+  it('400s a permission decision that names no requestId', async () => {
     const agentId = await createTestAgent();
     const { id } = (await (await post('/api/sessions', { agentId, prompt: 'go' })).json()) as { id: string };
     await tick();
     const res = await post(`/api/sessions/${id}/permission`, { decision: 'allow' });
-    expect(res.status).toBe(409);
+    expect(res.status).toBe(400);
+  });
+
+  it('routes a decision to the named request when two are parked at once', async () => {
+    const agentId = await createTestAgent();
+    const { id } = (await (await post('/api/sessions', { agentId, prompt: 'go' })).json()) as { id: string };
+    await tick();
+    const canUseTool = instances[0].options.canUseTool as (
+      t: string, i: Record<string, unknown>, o: { signal: AbortSignal },
+    ) => Promise<Record<string, unknown>>;
+    const signal = new AbortController().signal;
+    const a = canUseTool('Bash', { command: 'first' }, { signal });
+    const b = canUseTool('Bash', { command: 'second' }, { signal });
+    await tick();
+
+    const body = (await (await app.request(`/api/sessions/${id}`)).json()) as {
+      events: Array<{ type: string; payload: { requestId?: string } }>;
+    };
+    const ids = body.events
+      .filter((e) => e.type === 'permission_request')
+      .map((e) => e.payload.requestId!);
+    expect(ids).toHaveLength(2);
+
+    expect((await post(`/api/sessions/${id}/permission`, {
+      requestId: ids[1], decision: 'allow',
+    })).status).toBe(204);
+    await expect(b).resolves.toMatchObject({
+      behavior: 'allow', updatedInput: { command: 'second' },
+    });
+
+    let aSettled = false;
+    void a.then(() => { aSettled = true; });
+    await tick();
+    expect(aSettled).toBe(false);
+
+    expect((await post(`/api/sessions/${id}/permission`, {
+      requestId: ids[0], decision: 'deny',
+    })).status).toBe(204);
+    await expect(a).resolves.toMatchObject({ behavior: 'deny' });
   });
 
   it('returns the session with its replayed events', async () => {

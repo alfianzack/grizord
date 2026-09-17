@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, protocol, net } from 'electron';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 import * as nodePty from 'node-pty';
@@ -123,6 +124,9 @@ function registerIpc() {
   // ---- terminals ----------------------------------------------------------
   ipcMain.handle(CHANNELS.ptyCreate, async (_e, sessionId: string) => {
     if (!ptys || !backend) throw new Error('not ready');
+    // Already running — a remounted tile, or a free terminal main created when
+    // the operator picked its folder. Either way there is no session to look up.
+    if (ptys.list().some((s) => s.sessionId === sessionId)) return;
     if (!cwdBySession.has(sessionId)) {
       const { session } = backend.getSession(sessionId);
       if (!session.cwd || !existsSync(session.cwd)) {
@@ -142,6 +146,21 @@ function registerIpc() {
   ipcMain.handle(CHANNELS.ptyRestart, (_e, id: string) => { ptys?.restart(id); });
   ipcMain.handle(CHANNELS.ptyEnded, (_e, id: string) => { ptys?.markSessionEnded(id); });
   ipcMain.handle(CHANNELS.ptyList, () => ptys?.list() ?? []);
+
+  // No arguments from the renderer: main asks the OS for the directory, so the
+  // renderer cannot name a path even if it wanted to.
+  ipcMain.handle(CHANNELS.ptyCreateTerminal, async () => {
+    if (!ptys) throw new Error('not ready');
+    const picked = await dialog.showOpenDialog({
+      title: 'Open a terminal in…',
+      properties: ['openDirectory'],
+    });
+    if (picked.canceled || !picked.filePaths[0]) return null;
+    const cwd = picked.filePaths[0];
+    const terminalId = `term:${randomUUID()}`;
+    ptys.createTerminal(terminalId, cwd);
+    return { terminalId, cwd };
+  });
 
   ipcMain.handle(CHANNELS.ptySubscribe, (e, sessionId: string) => {
     if (!ptys) return;

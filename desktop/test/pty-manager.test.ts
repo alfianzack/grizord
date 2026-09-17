@@ -116,7 +116,7 @@ describe('PtyManager lifetime', () => {
     manager.markSessionEnded('s1');
     expect(spawned[0].killed).toBe(false);
     expect(manager.list()).toEqual([
-      { sessionId: 's1', state: 'live', sessionEnded: true, cwd: '/proj/a' },
+      { sessionId: 's1', state: 'live', sessionEnded: true, cwd: '/proj/a', isTerminal: false },
     ]);
   });
 
@@ -206,5 +206,81 @@ describe('PtyManager write and resize', () => {
     manager.disposeAll();
     expect(spawned.every((p) => p.killed)).toBe(true);
     expect(manager.list()).toEqual([]);
+  });
+});
+
+describe('PtyManager free terminals', () => {
+  it('spawns in a directory main already resolved, with no session behind it', () => {
+    const { manager, spawned } = makeManager();
+    manager.createTerminal('term:1', '/some/where');
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0].args.cwd).toBe('/some/where');
+  });
+
+  it('is idempotent for the same terminal id', () => {
+    const { manager, spawned } = makeManager();
+    manager.createTerminal('term:1', '/a');
+    manager.createTerminal('term:1', '/a');
+    expect(spawned).toHaveLength(1);
+  });
+
+  it('refuses a terminal with no directory', () => {
+    const { manager } = makeManager();
+    expect(() => manager.createTerminal('term:1', '')).toThrow(/directory/i);
+  });
+
+  it('appears in list() alongside session shells, marked as having no session', () => {
+    const { manager } = makeManager();
+    manager.create('s1');
+    manager.createTerminal('term:1', '/a');
+    const byId = Object.fromEntries(manager.list().map((s) => [s.sessionId, s]));
+    expect(byId['s1'].isTerminal).toBe(false);
+    expect(byId['term:1'].isTerminal).toBe(true);
+    expect(byId['term:1'].cwd).toBe('/a');
+  });
+
+  it('streams and accepts input like any other shell', () => {
+    const { manager, spawned } = makeManager();
+    manager.createTerminal('term:1', '/a');
+    const seen: string[] = [];
+    manager.onData('term:1', (d) => seen.push(d));
+    spawned[0].emit('hello');
+    manager.write('term:1', 'git status\r');
+    expect(seen.join('')).toBe('hello');
+    expect(spawned[0].written).toEqual(['git status\r']);
+  });
+
+  it('is killed and forgotten when its tile is closed', () => {
+    const { manager, spawned } = makeManager();
+    manager.createTerminal('term:1', '/a');
+    manager.kill('term:1');
+    expect(spawned[0].killed).toBe(true);
+    expect(manager.list()).toEqual([]);
+  });
+
+  it('can be restarted in the same directory after the operator types exit', () => {
+    const { manager, spawned } = makeManager();
+    manager.createTerminal('term:1', '/a');
+    spawned[0].exit(0);
+    manager.restart('term:1');
+    expect(spawned).toHaveLength(2);
+    expect(spawned[1].args.cwd).toBe('/a');
+    expect(manager.list()[0].state).toBe('live');
+  });
+
+  it('counts toward the cap, and refuses rather than killing a terminal in use', () => {
+    const { manager } = makeManager({ cwds: { a: '/a' }, maxShells: 2 });
+    manager.createTerminal('term:1', '/x');
+    manager.createTerminal('term:2', '/y');
+    expect(() => manager.create('a')).toThrow(/too many shells/i);
+  });
+
+  it('becomes reapable once it exits, so the cap can recover', () => {
+    const { manager, spawned } = makeManager({ cwds: { a: '/a' }, maxShells: 2 });
+    manager.createTerminal('term:1', '/x');
+    manager.createTerminal('term:2', '/y');
+    spawned[0].exit(0);
+    manager.create('a');
+    expect(manager.list().map((s) => s.sessionId).sort()).toEqual(['a', 'term:2']);
   });
 });

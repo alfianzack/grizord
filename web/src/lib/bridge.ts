@@ -14,7 +14,11 @@ export interface RowanBridge {
     kill(sessionId: string): Promise<void>;
     restart(sessionId: string): Promise<void>;
     markSessionEnded(sessionId: string): Promise<void>;
-    list(): Promise<Array<{ sessionId: string; state: string; cwd: string }>>;
+    list(): Promise<Array<{
+      sessionId: string; state: string; cwd: string; isTerminal: boolean;
+    }>>;
+    /** Main picks the folder; resolves null if the operator cancels. */
+    createTerminal(): Promise<{ terminalId: string; cwd: string } | null>;
     subscribe(
       sessionId: string,
       onData: (chunk: string) => void,

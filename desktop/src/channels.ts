@@ -8,6 +8,7 @@ export const CHANNELS = {
   ptyRestart: 'rowan:pty:restart',
   ptyEnded: 'rowan:pty:ended',
   ptyList: 'rowan:pty:list',
+  ptyCreateTerminal: 'rowan:pty:createTerminal',
   ptySubscribe: 'rowan:pty:subscribe',
   ptyData: 'rowan:pty:data',
   ptyExit: 'rowan:pty:exit',

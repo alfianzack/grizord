@@ -24,10 +24,13 @@ export interface SpawnArgs {
 export type SpawnFn = (args: SpawnArgs) => PtyLike;
 
 export interface ShellInfo {
+  /** A session id, or a generated `term:*` id for a free terminal. */
   sessionId: string;
   state: 'live' | 'exited';
   sessionEnded: boolean;
   cwd: string;
+  /** True for a terminal the operator opened directly, with no agent behind it. */
+  isTerminal: boolean;
 }
 
 export interface PtyManagerDeps {
@@ -45,6 +48,7 @@ interface LiveShell {
   cwd: string;
   state: 'live' | 'exited';
   sessionEnded: boolean;
+  isTerminal: boolean;
   createdAt: number;
   scrollback: string;
   dataSubs: Set<(d: string) => void>;
@@ -80,7 +84,21 @@ export class PtyManager {
     }
 
     this.#makeRoom();
-    this.#spawnInto(sessionId, cwd);
+    this.#spawnInto(sessionId, cwd, false);
+  }
+
+  /**
+   * A shell with no agent behind it.
+   *
+   * The directory is supplied by main — from the native folder dialog — never by
+   * the renderer, which is why the IPC surface exposes a no-argument
+   * `createTerminal()` rather than one that takes a path.
+   */
+  createTerminal(terminalId: string, cwd: string): void {
+    if (this.#shells.has(terminalId)) return;
+    if (!cwd) throw new Error('a terminal needs a working directory');
+    this.#makeRoom();
+    this.#spawnInto(terminalId, cwd, true);
   }
 
   /** Respawn a shell the operator exited, in the same directory. */
@@ -91,9 +109,9 @@ export class PtyManager {
       return;
     }
     if (existing.state === 'live') return;
-    const { cwd, sessionEnded } = existing;
+    const { cwd, sessionEnded, isTerminal } = existing;
     this.#shells.delete(sessionId);
-    this.#spawnInto(sessionId, cwd);
+    this.#spawnInto(sessionId, cwd, isTerminal);
     const fresh = this.#shells.get(sessionId);
     if (fresh) fresh.sessionEnded = sessionEnded;
   }
@@ -148,6 +166,7 @@ export class PtyManager {
       state: s.state,
       sessionEnded: s.sessionEnded,
       cwd: s.cwd,
+      isTerminal: s.isTerminal,
     }));
   }
 
@@ -155,13 +174,14 @@ export class PtyManager {
     for (const id of [...this.#shells.keys()]) this.kill(id);
   }
 
-  #spawnInto(sessionId: string, cwd: string): void {
+  #spawnInto(sessionId: string, cwd: string, isTerminal: boolean): void {
     const pty = this.#deps.spawn({ shell: this.#deps.shell, cwd, cols: 80, rows: 24 });
 
     const shell: LiveShell = {
       sessionId, pty, cwd,
       state: 'live',
       sessionEnded: false,
+      isTerminal,
       createdAt: Date.now(),
       scrollback: '',
       dataSubs: new Set(),

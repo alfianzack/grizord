@@ -26,8 +26,17 @@ const api = {
       ipcRenderer.invoke(CHANNELS.ptyRestart, sessionId),
     markSessionEnded: (sessionId: string): Promise<void> =>
       ipcRenderer.invoke(CHANNELS.ptyEnded, sessionId),
-    list: (): Promise<Array<{ sessionId: string; state: string; cwd: string }>> =>
-      ipcRenderer.invoke(CHANNELS.ptyList),
+    list: (): Promise<Array<{
+      sessionId: string; state: string; cwd: string; isTerminal: boolean;
+    }>> => ipcRenderer.invoke(CHANNELS.ptyList),
+
+    /**
+     * Takes no arguments on purpose. Main opens the native folder dialog and
+     * resolves the path itself, so the renderer still never names a directory.
+     * Resolves null if the operator cancels.
+     */
+    createTerminal: (): Promise<{ terminalId: string; cwd: string } | null> =>
+      ipcRenderer.invoke(CHANNELS.ptyCreateTerminal),
 
     subscribe(
       sessionId: string,

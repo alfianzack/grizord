@@ -21,6 +21,17 @@ function ordered(summaries: SessionSummary[]): SessionSummary[] {
   });
 }
 
+/** A shell the operator opened directly. No agent, no permission card. */
+interface TerminalTile {
+  terminalId: string;
+  cwd: string;
+}
+
+function folderName(cwd: string): string {
+  const parts = cwd.replace(/[\/]+$/, '').split(/[\/]/);
+  return parts[parts.length - 1] || cwd;
+}
+
 function columnsFor(n: number): string {
   if (n <= 1) return 'grid-cols-1';
   if (n <= 4) return 'grid-cols-2';
@@ -30,6 +41,7 @@ function columnsFor(n: number): string {
 export default function GridPage() {
   const { summaries, connected } = useDashboardStream();
   const [closed, setClosed] = useState<Set<string>>(new Set());
+  const [terminals, setTerminals] = useState<TerminalTile[]>([]);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const desktop = isDesktop();
@@ -38,6 +50,31 @@ export default function GridPage() {
     () => ordered(summaries).filter((s) => !closed.has(s.id)),
     [summaries, closed],
   );
+
+  // Recover terminals after a window reload — main still holds the shells.
+  useEffect(() => {
+    if (!desktop) return;
+    void getBridge()?.pty.list().then((shells) => {
+      setTerminals(
+        shells.filter((s) => s.isTerminal).map((s) => ({ terminalId: s.sessionId, cwd: s.cwd })),
+      );
+    });
+  }, [desktop]);
+
+  async function openTerminal() {
+    setError(null);
+    try {
+      const made = await getBridge()?.pty.createTerminal();
+      if (made) setTerminals((t) => [...t, made]);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  function closeTerminal(terminalId: string) {
+    setTerminals((t) => t.filter((x) => x.terminalId !== terminalId));
+    void getBridge()?.pty.kill(terminalId);
+  }
 
   // Tell main when a session finishes so its shell becomes reapable — the shell
   // itself deliberately stays open so the work can be inspected.
@@ -76,7 +113,19 @@ export default function GridPage() {
         <span className="text-xs text-[var(--color-muted)]">
           {tiles.length} open{desktop ? '' : ' · terminals need the desktop app'}
         </span>
-        <Link href="/" className="ml-auto text-xs text-[var(--color-muted)] hover:underline">
+        {desktop && (
+          <button
+            type="button"
+            onClick={openTerminal}
+            className="ml-auto rounded border border-[var(--color-border)] px-2 py-1 text-xs"
+          >
+            + New terminal
+          </button>
+        )}
+        <Link
+          href="/"
+          className={`${desktop ? '' : 'ml-auto '}text-xs text-[var(--color-muted)] hover:underline`}
+        >
           dashboard →
         </Link>
       </div>
@@ -88,12 +137,35 @@ export default function GridPage() {
       )}
       {error && <p className="text-sm text-[var(--color-err)]">{error}</p>}
 
-      {tiles.length === 0 ? (
+      {tiles.length === 0 && terminals.length === 0 ? (
         <p className="text-sm text-[var(--color-muted)]">
           No sessions. Start one from <Link href="/sessions/new" className="underline">New session</Link>.
         </p>
       ) : (
-        <div className={`grid gap-3 ${columnsFor(tiles.length)}`}>
+        <div className={`grid gap-3 ${columnsFor(tiles.length + terminals.length)}`}>
+          {terminals.map((t) => (
+            <section
+              key={t.terminalId}
+              className="flex h-[22rem] flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)]"
+            >
+              <header className="flex shrink-0 items-center gap-2 border-b border-[var(--color-border)] px-3 py-2 text-sm">
+                <span aria-hidden className="text-[var(--color-muted)]">$</span>
+                <span className="font-medium">{folderName(t.cwd)}</span>
+                <span className="truncate text-xs text-[var(--color-muted)]">{t.cwd}</span>
+                <button
+                  type="button"
+                  onClick={() => closeTerminal(t.terminalId)}
+                  title="close terminal"
+                  className="ml-auto shrink-0 rounded px-1.5 text-[var(--color-muted)] hover:text-[var(--color-text)]"
+                >
+                  ✕
+                </button>
+              </header>
+              <div className="min-h-0 flex-1 bg-black/30 p-1">
+                <TerminalPane sessionId={t.terminalId} />
+              </div>
+            </section>
+          ))}
           {tiles.map((s) => {
             const pending = s.pendingRequest;
             return (

@@ -58,6 +58,23 @@ hooks pick their transport from whether the Electron bridge is present:
 npm run dev:server && npm run dev:web    # browser, no terminals
 ```
 
+### Connections
+
+The **Connection** tab holds saved SSH connections. Each one stores a name, a
+username, a host, a port and a password; clicking it opens a remote shell in the
+same grid as local terminals, with the same big mode.
+
+Passwords are encrypted with Windows DPAPI (Electron's `safeStorage`) before
+they reach `rowan.db`, and are unsealed only inside the main process for the
+length of one connect. The renderer is never told a password — it sends a
+connection id and nothing else.
+
+Host keys are trusted on first use: the first connection to a host shows its
+fingerprint and asks. If a fingerprint later changes, the connection is refused
+rather than prompted — that is the case where continuing would hand your
+password to whoever is in the middle. If you genuinely rebuilt the server,
+delete the connection and add it again.
+
 ## Build a Windows installer
 
 ```bash

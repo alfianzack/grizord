@@ -17,15 +17,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: init?.body ? { 'content-type': 'application/json' } : undefined,
   });
-  if (!res.ok) {
-    let message = res.statusText;
-    try {
-      message = (await res.text()) || res.statusText;
-    } catch {
-      // body already consumed (e.g. reused mock Response in tests) — fall back to statusText
-    }
-    throw new ApiError(res.status, message);
-  }
+  if (!res.ok) throw new ApiError(res.status, (await res.text()) || res.statusText);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }

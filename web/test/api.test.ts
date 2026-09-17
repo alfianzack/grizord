@@ -33,7 +33,7 @@ describe('api client', () => {
   });
 
   it('throws ApiError carrying the status and the server text', async () => {
-    fetchMock.mockReturnValue(Promise.resolve(
+    fetchMock.mockImplementation(() => Promise.resolve(
       new Response('session has already ended', { status: 409 }),
     ));
     await expect(api.say('s1', 'hi')).rejects.toMatchObject({

@@ -142,6 +142,38 @@ describe('connectConnection', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
+  it('fails with a readable message naming the connection when the stored password cannot be decrypted', async () => {
+    // secrets.open() throwing is expected and survivable — e.g. rowan.db copied
+    // from another Windows account, which DPAPI refuses to decrypt. It must
+    // surface as an actionable message, not a raw crash, and must not dial.
+    const { deps, connect } = harness();
+    const c = createConnection(db, fakeSecrets(), {
+      name: 'vps', username: 'root', host: 'h', port: 22, password: 'hunter2',
+    });
+    deps.secrets = {
+      ...fakeSecrets(),
+      open: () => { throw new Error('DPAPI: decryption failed'); },
+    };
+
+    await expect(connectConnection(deps, c.id)).rejects.toThrow(/vps/);
+    await expect(connectConnection(deps, c.id)).rejects.toThrow(/can't be read on this machine/i);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('falls back to a typed password when the stored one cannot be decrypted', async () => {
+    const { deps, connect } = harness();
+    const c = createConnection(db, fakeSecrets(), {
+      name: 'vps', username: 'root', host: 'h', port: 22, password: 'hunter2',
+    });
+    deps.secrets = {
+      ...fakeSecrets(),
+      open: () => { throw new Error('DPAPI: decryption failed'); },
+    };
+
+    await connectConnection(deps, c.id, 'typed-recovery');
+    expect(connect.mock.calls[0][0].password).toBe('typed-recovery');
+  });
+
   it('checks the shell cap BEFORE dialling, so no session is left on the server', async () => {
     const { deps, connect, ptys } = harness({ maxShells: 1 });
     ptys.adopt('ssh:existing', fakePty(), 'root@other');

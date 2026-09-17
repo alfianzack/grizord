@@ -36,7 +36,24 @@ export async function connectConnection(
   // This makes "a typed password never overrides a stored one" true by
   // construction rather than a promise the renderer keeps — it is used for this
   // connect and then dropped.
-  const password = revealPassword(deps.db, deps.secrets, id) ?? typedPassword;
+  let stored: string | null;
+  try {
+    stored = revealPassword(deps.db, deps.secrets, id);
+  } catch {
+    // secrets.open() throwing is expected and survivable: a database copied
+    // from another Windows account cannot be decrypted — DPAPI is keyed to the
+    // account, not the file. A typed password (offered because hasPassword lies
+    // about readability here) still works; otherwise send the operator to
+    // re-enter one rather than crashing on a raw crypto error.
+    if (typedPassword) stored = null;
+    else {
+      throw new Error(
+        `the saved password for ${conn.name} can't be read on this machine — `
+        + 'edit the connection and re-enter the password',
+      );
+    }
+  }
+  const password = stored ?? typedPassword;
   if (!password) {
     throw new Error(`no password for ${conn.name} — edit the connection to save one`);
   }

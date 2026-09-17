@@ -74,6 +74,16 @@ the client open for the life of the remote shell so closing its tile can end
 it. That is inherent to the `ssh2` library, not something worth working
 around — the password still never leaves main's process memory.
 
+A connection is kept alive for you. Rowan asks the server for a sign of life
+every 30 seconds, so a session you leave sitting is not closed by an idle timer
+on the server or on a firewall in between — there is no need for the usual
+trick of leaving `top` running in a spare shell. The same setting is how a
+connection that has genuinely died gets noticed: after about 90 seconds of
+silence the pane goes dead and offers **Reconnect**, rather than looking fine
+and doing nothing. Note this reaches the connection, not the login — a server
+that logs you out on its own (bash's `TMOUT`, or `sshd`'s `ClientAliveInterval`)
+is a different mechanism that no client keepalive prevents.
+
 Host keys are trusted on first use: the first connection to a host shows its
 fingerprint and asks. If a fingerprint later changes, the connection is refused
 rather than prompted — that is the case where continuing would hand your

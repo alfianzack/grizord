@@ -133,6 +133,27 @@ export function connectSsh(t: SshTarget, deps: SshDeps): Promise<PtyLike> {
       password: t.password,
       readyTimeout: 20_000,
       /**
+       * Keep an idle session open.
+       *
+       * Left alone, a NAT, a firewall or the server itself eventually decides a
+       * quiet connection is dead and closes it — which is why the usual remedy
+       * is leaving something like `top` running in a spare shell to manufacture
+       * traffic. Asking the server for a sign of life every 30s does the same
+       * thing properly, well inside the 60-300s idle timers those middleboxes
+       * typically use.
+       *
+       * It cuts both ways, deliberately: three unanswered keepalives and ssh2
+       * gives up, so a connection that has genuinely died is reported in ~90s
+       * rather than leaving a pane that looks alive and is not. The pane then
+       * offers Reconnect.
+       *
+       * This reaches the connection, not the login. A server that logs you out
+       * on its own — bash's TMOUT, or sshd's own ClientAliveInterval — is a
+       * different mechanism and no client keepalive prevents it.
+       */
+      keepaliveInterval: 30_000,
+      keepaliveCountMax: 3,
+      /**
        * Trust on first use. A CHANGED fingerprint is refused outright and is not
        * overridable from the UI: that is exactly the case where continuing hands
        * the password to whoever is in the middle.

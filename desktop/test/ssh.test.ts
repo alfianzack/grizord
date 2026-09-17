@@ -175,6 +175,21 @@ describe('connectSsh host key policy', () => {
 });
 
 describe('connectSsh session', () => {
+  it('asks the server for a sign of life so an idle session is not closed under us', async () => {
+    // Without this the operator has to generate traffic by hand — the usual
+    // trick is leaving `top` running in a spare shell — or a NAT, a firewall
+    // or the server itself decides the connection is idle and drops it.
+    const { client, promise } = harness();
+    client.becomeReady();
+    await promise;
+
+    expect(client.config.keepaliveInterval).toBe(30_000);
+    // The same setting is also how a dead connection is noticed: three
+    // unanswered keepalives, then ssh2 gives up rather than leaving a pane
+    // that looks alive and is not.
+    expect(client.config.keepaliveCountMax).toBe(3);
+  });
+
   it('dials with the target and never logs the password back out', async () => {
     const { client, promise } = harness();
     client.becomeReady();

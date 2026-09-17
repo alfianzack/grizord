@@ -61,6 +61,16 @@ export class LiveSession {
     const options: Record<string, unknown> = {
       cwd,
       model: agent.model,
+      // Isolation mode. Omitting settingSources makes the SDK load ~/.claude/settings.json,
+      // <cwd>/.claude/settings.json and .claude/settings.local.json, whose permissions.allow
+      // entries feed the SAME allow-rule tier as allowedTools: a bare entry there resolves the
+      // call before canUseTool is ever consulted, silently auto-approving that tool in every
+      // Rowan session. That voids the product's core value (see the spec's constraint 3), so
+      // filesystem settings are switched off entirely.
+      // Documented tradeoff: [] also stops CLAUDE.md files from loading ("Must include
+      // 'project' to load CLAUDE.md files"). Correct default here, because the spec ranks
+      // approve/deny above project context. A per-agent opt-in is deliberately not offered yet.
+      settingSources: [],
       permissionMode: agent.permissionMode,
       disallowedTools: agent.disallowedTools,
       includePartialMessages: true,

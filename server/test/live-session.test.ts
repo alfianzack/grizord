@@ -43,6 +43,11 @@ describe('LiveSession options', () => {
     expect(instances[0].options).not.toHaveProperty('allowedTools');
   });
 
+  it('sets settingSources to [], so on-disk allow rules cannot bypass canUseTool', () => {
+    live.start();
+    expect(instances[0].options.settingSources).toEqual([]);
+  });
+
   it('passes disallowedTools, model, cwd, systemPrompt and permissionMode through', () => {
     live.start();
     expect(instances[0].options).toMatchObject({

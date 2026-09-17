@@ -52,7 +52,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
         <div className="ml-auto flex gap-2 text-sm">
           <button
             type="button"
-            disabled={ended}
+            disabled={!summary || ended}
             onClick={() => run(() => api.stop(id))}
             className="rounded border border-[var(--color-border)] px-3 py-1.5 disabled:opacity-40"
           >
@@ -108,7 +108,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
         />
       )}
 
-      <Composer disabled={ended} onSend={(text) => run(() => api.say(id, text))} />
+      <Composer disabled={!summary || ended} onSend={(text) => run(() => api.say(id, text))} />
     </div>
   );
 }

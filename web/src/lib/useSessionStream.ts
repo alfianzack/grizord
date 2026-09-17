@@ -6,6 +6,7 @@ import { API_BASE } from './api';
 
 /** Pull the text out of an Anthropic content_block_delta, if that is what this is. */
 function deltaText(payload: Record<string, unknown>): string {
+  if (!payload) return '';
   const event = payload.event as Record<string, unknown> | null | undefined;
   if (!event || event.type !== 'content_block_delta') return '';
   const delta = event.delta as Record<string, unknown> | undefined;
@@ -37,7 +38,13 @@ export function useSessionStream(sessionId: string): {
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
     es.onmessage = (e) => {
-      const ev = JSON.parse(e.data) as RowanEvent;
+      let ev: RowanEvent;
+      try {
+        ev = JSON.parse(e.data) as RowanEvent;
+      } catch {
+        console.warn('rowan: dropping malformed SSE frame', e.data);
+        return;
+      }
 
       if (ev.type === 'stream_event') {
         const text = deltaText(ev.payload);

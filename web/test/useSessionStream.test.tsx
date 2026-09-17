@@ -74,6 +74,26 @@ describe('useSessionStream', () => {
     await waitFor(() => expect(result.current.liveText).toBe(''));
   });
 
+  it('ignores a stream_event with no payload instead of throwing', async () => {
+    const { result } = renderHook(() => useSessionStream('s1'));
+    expect(() => {
+      act(() => {
+        FakeEventSource.last!.emit({ seq: 0, ts: 0, type: 'stream_event', payload: null });
+      });
+    }).not.toThrow();
+    expect(result.current.liveText).toBe('');
+  });
+
+  it('drops a non-JSON frame instead of throwing', () => {
+    const { result } = renderHook(() => useSessionStream('s1'));
+    expect(() => {
+      act(() => {
+        FakeEventSource.last!.onmessage?.(new MessageEvent('message', { data: 'not json' }));
+      });
+    }).not.toThrow();
+    expect(result.current.events).toHaveLength(0);
+  });
+
   it('closes the stream on unmount', () => {
     const { unmount } = renderHook(() => useSessionStream('s1'));
     const es = FakeEventSource.last!;

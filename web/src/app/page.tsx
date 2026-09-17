@@ -108,9 +108,9 @@ export default function HomePage() {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-3 text-sm">
-        <h1 className="font-medium">Terminals</h1>
-        <span className="text-xs text-[var(--color-muted)]">
+      <div className="flex items-center gap-3 text-sm text-[#2a1a06]">
+        <h1 className="font-semibold">Terminals</h1>
+        <span className="text-xs text-[#5c3a0d]">
           {tiles.length} open{desktop ? '' : ' · terminals need the desktop app'}
         </span>
         {desktop && (
@@ -124,21 +124,23 @@ export default function HomePage() {
         )}
         <Link
           href="/sessions"
-          className={`${desktop ? '' : 'ml-auto '}text-xs text-[var(--color-muted)] hover:underline`}
+          className={`${desktop ? '' : 'ml-auto '}text-xs text-[#2a1a06] underline-offset-2 hover:underline`}
         >
           agent sessions →
         </Link>
       </div>
 
       {!connected && (
-        <p className="rounded border border-[var(--color-err)] px-3 py-2 text-sm">
+        <p className="rounded bg-[#0e0c0b] px-3 py-2 text-sm text-[var(--color-err)]">
           Not connected to the backend.
         </p>
       )}
-      {error && <p className="text-sm text-[var(--color-err)]">{error}</p>}
+      {error && (
+        <p className="rounded bg-[#0e0c0b] px-3 py-2 text-sm text-[var(--color-err)]">{error}</p>
+      )}
 
       {tiles.length === 0 && terminals.length === 0 ? (
-        <p className="text-sm text-[var(--color-muted)]">
+        <p className="text-sm text-[#2a1a06]">
           Nothing open yet. Hit <strong>+ New terminal</strong> to open a shell in a folder,
           or start an agent from <Link href="/sessions/new" className="underline">New session</Link>.
         </p>

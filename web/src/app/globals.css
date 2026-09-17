@@ -33,12 +33,6 @@ article {
   background-color: #0e0c0b;
 }
 
-/* A button on the orange page needs to be dark, not orange on orange. */
-header a,
-header button {
-  background-color: transparent;
-}
-
 /* The terminal owns its own surface. */
 .xterm,
 .xterm-viewport,

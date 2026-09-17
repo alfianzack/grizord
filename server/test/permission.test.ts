@@ -7,7 +7,7 @@ import { listEvents } from '../src/db/events.ts';
 import { Bus } from '../src/bus.ts';
 import { LiveSession } from '../src/live-session.ts';
 import { makeFakeQueryFn, type FakeQuery } from './fake-query.ts';
-import type { Agent, NewAgent } from '@rowan/shared';
+import type { Agent, NewAgent, PendingRequest } from '@rowan/shared';
 
 type CanUseTool = (
   toolName: string,
@@ -225,6 +225,31 @@ describe('parallel parks (two tool_use blocks in one assistant message)', () => 
     expect(getSession(db, sessionId)!.state).toBe('running');
   });
 
+  it('CRITICAL: the summary published after one decision points at the sibling, not the decided request', async () => {
+    const a = callCanUseTool('Bash', { command: 'npm test' });
+    const b = callCanUseTool('Read', { file_path: '/a/b.ts' });
+    await tick();
+    const [idA, idB] = requestIds();
+
+    const published: (PendingRequest | null)[] = [];
+    bus.onSummary((s) => published.push(s.pendingRequest));
+
+    expect(live.resolvePermission(idA, 'allow')).toBe(true);
+    await tick();
+
+    // Recording the resolution while the decided park was still in the map
+    // republished the request the operator had just settled, and the state
+    // never changes (a permission is still parked) so #syncParkState publishes
+    // nothing on top of it. The dashboard would keep showing the dead card and
+    // a second Approve would 409 on its stale id.
+    expect(published.length).toBeGreaterThan(0);
+    expect(published.every((pr) => pr?.requestId === idB)).toBe(true);
+    expect(published.at(-1)).toMatchObject({ requestId: idB, toolName: 'Read' });
+
+    live.resolvePermission(idB, 'deny');
+    await Promise.all([a, b]);
+  });
+
   it('CRITICAL: stop() settles every outstanding park, not just the newest', async () => {
     const a = callCanUseTool('Bash', { command: 'first' });
     const b = callCanUseTool('Bash', { command: 'second' });
@@ -281,6 +306,30 @@ describe('AskUserQuestion', () => {
     expect(getSession(db, sessionId)!.state).toBe('awaiting_input');
     const types = listEvents(db, sessionId, 0).map((e) => e.type);
     expect(types).toContain('question_request');
+  });
+
+  it('publishes the sibling question after the first of two is answered', async () => {
+    const second = [{
+      question: 'Which reporter?', header: 'Reporter',
+      options: [{ label: 'dot', description: 'terse' }], multiSelect: false,
+    }];
+    const a = callCanUseTool('AskUserQuestion', { questions });
+    const b = callCanUseTool('AskUserQuestion', { questions: second });
+    await tick();
+    const [idA, idB] = requestIds();
+
+    const published: (PendingRequest | null)[] = [];
+    bus.onSummary((s) => published.push(s.pendingRequest));
+
+    expect(live.resolveQuestion(idA, { 'Which test runner?': 'vitest' })).toBe(true);
+    await tick();
+
+    expect(published.length).toBeGreaterThan(0);
+    expect(published.every((pr) => pr?.requestId === idB)).toBe(true);
+    expect(published.at(-1)).toMatchObject({ requestId: idB, questions: second });
+
+    live.resolveQuestion(idB, { 'Which reporter?': 'dot' });
+    await Promise.all([a, b]);
   });
 
   it('answers by echoing questions alongside the answers map', async () => {

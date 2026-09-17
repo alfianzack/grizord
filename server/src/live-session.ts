@@ -173,14 +173,22 @@ export class LiveSession {
   ): boolean {
     const park = this.#parks.get(requestId);
     if (!park || park.kind !== 'permission') return false;
-    this.#record('permission_resolved', {
-      requestId, toolName: park.toolName, decision, message,
-    });
+    // Settle FIRST. #record publishes a summary, and the summary's
+    // pendingRequest is read off #parks: recording while this park is still in
+    // the map republishes the request the operator just decided, and the
+    // sibling that is actually blocking the agent is never pushed. #setState
+    // cannot rescue it either — with a second permission parked the state does
+    // not change, so #syncParkState early-returns and publishes nothing.
+    // settle() is synchronous and resolve() only schedules a microtask, so the
+    // durable event order is unaffected.
     park.settle(
       decision === 'allow'
         ? { behavior: 'allow', updatedInput: park.input }
         : { behavior: 'deny', message },
     );
+    this.#record('permission_resolved', {
+      requestId, toolName: park.toolName, decision, message,
+    });
     this.#syncParkState();
     return true;
   }
@@ -189,11 +197,12 @@ export class LiveSession {
   resolveQuestion(requestId: string, answers: Record<string, string>): boolean {
     const park = this.#parks.get(requestId);
     if (!park || park.kind !== 'question') return false;
-    this.#record('question_resolved', { requestId, answers });
+    // Settle before recording, for the same reason as resolvePermission.
     park.settle({
       behavior: 'allow',
       updatedInput: { questions: park.input.questions, answers },
     });
+    this.#record('question_resolved', { requestId, answers });
     this.#syncParkState();
     return true;
   }

@@ -104,6 +104,27 @@ describe('updateConnection', () => {
   it('throws for an id that is not there', () => {
     expect(() => updateConnection(db, fakeSecrets(), 'nope', base)).toThrow(/not found/i);
   });
+
+  it('clears the trusted host key fingerprint when the host changes', () => {
+    const c = createConnection(db, fakeSecrets(), base);
+    rememberHostKey(db, c.id, 'SHA256:abc');
+    const after = updateConnection(db, fakeSecrets(), c.id, { ...base, host: '10.0.0.9' });
+    expect(after.hostKeyFp).toBeNull();
+  });
+
+  it('clears the trusted host key fingerprint when the port changes', () => {
+    const c = createConnection(db, fakeSecrets(), base);
+    rememberHostKey(db, c.id, 'SHA256:abc');
+    const after = updateConnection(db, fakeSecrets(), c.id, { ...base, port: 2222 });
+    expect(after.hostKeyFp).toBeNull();
+  });
+
+  it('keeps the trusted host key fingerprint when an unrelated field changes', () => {
+    const c = createConnection(db, fakeSecrets(), base);
+    rememberHostKey(db, c.id, 'SHA256:abc');
+    const after = updateConnection(db, fakeSecrets(), c.id, { ...base, name: 'renamed' });
+    expect(after.hostKeyFp).toBe('SHA256:abc');
+  });
 });
 
 describe('host keys', () => {
@@ -119,6 +140,12 @@ describe('listConnections and deleteConnection', () => {
     createConnection(db, fakeSecrets(), { ...base, name: 'zulu' });
     createConnection(db, fakeSecrets(), { ...base, name: 'alpha' });
     expect(listConnections(db).map((c) => c.name)).toEqual(['alpha', 'zulu']);
+  });
+
+  it('lists by name case-insensitively, so "alpha" does not sort after "Zulu"', () => {
+    createConnection(db, fakeSecrets(), { ...base, name: 'Zulu' });
+    createConnection(db, fakeSecrets(), { ...base, name: 'alpha' });
+    expect(listConnections(db).map((c) => c.name)).toEqual(['alpha', 'Zulu']);
   });
 
   it('deletes', () => {

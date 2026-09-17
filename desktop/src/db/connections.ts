@@ -84,7 +84,7 @@ export function getConnection(db: Database, id: string): Connection | null {
 }
 
 export function listConnections(db: Database): Connection[] {
-  const rows = db.prepare('SELECT * FROM connection ORDER BY name').all() as Row[];
+  const rows = db.prepare('SELECT * FROM connection ORDER BY name COLLATE NOCASE').all() as Row[];
   return rows.map(toConnection);
 }
 
@@ -105,11 +105,23 @@ export function updateConnection(
       ? null
       : seal(secrets, input.password);
 
+  // A changed host or port invalidates any trusted fingerprint: it fails
+  // closed today (a stale fp refuses a perfectly innocent reconnect after the
+  // operator moves the server), and a different target deserves a fresh
+  // trust-on-first-use prompt rather than a comparison against the old one.
+  // `host` and `port` bare below read the PRE-update row — SQLite evaluates
+  // every SET expression in an UPDATE against the old values, so this compares
+  // the stored target to the new one rather than the new one to itself.
   db.prepare(
     `UPDATE connection
-        SET name = ?, username = ?, host = ?, port = ?, password_sealed = ?, updated_at = ?
+        SET name = ?, username = ?, host = ?, port = ?, password_sealed = ?,
+            host_key_fp = CASE WHEN host <> ? OR port <> ? THEN NULL ELSE host_key_fp END,
+            updated_at = ?
       WHERE id = ?`,
-  ).run(input.name, input.username, input.host, input.port, sealed, Date.now(), id);
+  ).run(
+    input.name, input.username, input.host, input.port, sealed,
+    input.host, input.port, Date.now(), id,
+  );
   return getConnection(db, id)!;
 }
 

@@ -11,13 +11,13 @@ import { PtyManager } from './pty-manager.js';
 import { CHANNELS, type DataOp } from './channels.js';
 import { statusFor } from './status.js';
 import { actionFor } from './shortcuts.js';
-import { electronSecrets } from './secrets.ts';
+import { electronSecrets } from './secrets.js';
 import {
   ensureConnectionTable, listConnections, createConnection,
   updateConnection, deleteConnection,
-} from './db/connections.ts';
-import { connectSsh } from './ssh.ts';
-import { connectConnection } from './ssh-service.ts';
+} from './db/connections.js';
+import { connectSsh } from './ssh.js';
+import { connectConnection } from './ssh-service.js';
 import type { ConnectionInput } from '@rowan/shared';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
@@ -220,8 +220,8 @@ function registerIpc() {
       // A fingerprint seen for the first time is shown to the operator, in
       // main, where it cannot be faked by renderer code.
       trustHostKey: async (fp, host) => {
-        const { response } = await dialog.showMessageBox({
-          type: 'question',
+        const opts = {
+          type: 'question' as const,
           buttons: ['Connect', 'Cancel'],
           defaultId: 1,
           cancelId: 1,
@@ -230,7 +230,13 @@ function registerIpc() {
           detail:
             `Host key fingerprint:\n${fp}\n\n`
             + 'Connect only if this matches the fingerprint your server shows.',
-        });
+        };
+        // Modal to its parent window: without it, the edit form stays usable
+        // underneath while a trust decision — the one prompt that must never
+        // be answered on autopilot — is pending.
+        const { response } = win
+          ? await dialog.showMessageBox(win, opts)
+          : await dialog.showMessageBox(opts);
         return response === 0;
       },
     }, id, password);

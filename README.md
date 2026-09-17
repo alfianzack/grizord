@@ -35,6 +35,45 @@ npm test                              # both workspaces
 npm run smoke --workspace server      # drives a REAL Claude session; spends credit
 ```
 
+## Desktop app
+
+The desktop app runs everything in one process: the session supervisor lives
+inside Electron main and the UI talks to it over IPC. There is no HTTP server
+and no localhost port.
+
+```bash
+npm run desktop     # builds the UI + main bundle, selects the Electron ABI, launches
+```
+
+Each session gets a real shell in its own working directory, tiled so several
+agents can be supervised at once. A shell **outlives its session** so you can
+inspect the work (`git diff`, run the tests yourself) after the agent stops;
+close the tile to kill it. Up to 12 shells stay open, and ended-session shells
+are reaped oldest-first beyond that.
+
+The browser build still works and still uses HTTP — `api.ts` and both stream
+hooks pick their transport from whether the Electron bridge is present:
+
+```bash
+npm run dev:server && npm run dev:web    # browser, no terminals
+```
+
+## Native modules
+
+`better-sqlite3` is a native module, and Node 24 and Electron 33 need different
+ABIs (137 and 130). One `node_modules` cannot hold both, so both binaries live
+in `.abi/` and the scripts select the right one — `npm test` picks Node,
+`npm run desktop` picks Electron. If `.abi/` is missing (a fresh clone; it is
+git-ignored), rebuild them:
+
+```bash
+cp node_modules/better-sqlite3/build/Release/better_sqlite3.node .abi/better_sqlite3.node.node
+cd node_modules/better-sqlite3 && npx prebuild-install --runtime=electron --target=33.4.11 --arch=x64
+cd ../.. && cp node_modules/better-sqlite3/build/Release/better_sqlite3.node .abi/better_sqlite3.electron.node
+```
+
+`node-pty` needs no rebuild — it loads under both runtimes as shipped.
+
 ## How it works
 
 `server/` owns every session. Each one holds an open `query()` from the Claude

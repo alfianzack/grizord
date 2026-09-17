@@ -73,6 +73,19 @@ appears to work and never shows a permission card.
   `acceptEdits`, both of which resolve calls before the callback.
 - **`allowedTools` is left unset.** Rowan does not pre-approve tools; that is the
   operator's job, live.
+- **`settingSources: []` is set explicitly.** This one is easy to miss and cost a
+  Critical finding in review. When `settingSources` is *omitted*, the SDK loads
+  every filesystem settings source — `~/.claude/settings.json`,
+  `<cwd>/.claude/settings.json` and `.claude/settings.local.json`. Those files'
+  `permissions.allow` entries feed the **same allow-rule tier as `allowedTools`**,
+  so a bare tool name sitting in a settings file auto-approves that tool and
+  `canUseTool` is never consulted. Guarding the `allowedTools` option alone leaves
+  this door wide open, and the `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED` warning does not
+  fire for it — that warning only inspects the options Rowan passes.
+  Tradeoff, accepted deliberately: `[]` also stops CLAUDE.md files from loading
+  (loading them requires `'project'` in the list). Approve/deny is the product's
+  core value, so isolation wins; a per-agent opt-in can come later if CLAUDE.md
+  proves to matter.
 - An agent's tool restrictions are expressed through `disallowedTools`, which
   removes a tool from Claude's reach entirely, rather than through an allow list.
 - Per-agent auto-approve rules, if added later, must use *scoped* entries such as
@@ -262,8 +275,27 @@ exactly one place where "what is this agent doing right now" is decided.
 ### The permission park
 
 `canUseTool` returns a promise that Rowan holds. The session moves to
-`awaiting_permission` and a `permission_request` event is emitted. The promise
-must be settled on **all three** paths or the session wedges permanently:
+`awaiting_permission` and a `permission_request` event is emitted.
+
+**Parks are held in a `Map<requestId, Park>`, never a single field.** Claude
+routinely emits several `tool_use` blocks in one assistant message, so two
+`canUseTool` calls can be outstanding at once. A single field means the second
+overwrites the first, which produces two failures: the first promise becomes
+unreachable and can never be settled — the exact permanent wedge this section
+exists to prevent — and, worse, a decision endpoint that resolves "whatever is
+parked" makes the operator's click on the visible card authorize a *different*
+tool call. For a mechanism whose purpose is a human gating destructive commands,
+that is a safety defect.
+
+Consequently every `permission_request` and `question_request` event carries a
+`requestId`, and the decision endpoints require it: `400` when it is missing,
+`409` when it is unknown or already settled. The session stays
+`awaiting_permission` while any permission park remains outstanding, and returns
+to `running` only when none are.
+
+Each park's promise must be settled on **all three** paths, and every path that
+settles a park must also remove it from the map, or the session wedges
+permanently:
 
 1. The operator clicks approve or deny.
 2. The SDK's `AbortSignal` fires — settle as deny.
@@ -309,8 +341,13 @@ into a small `RowanEvent` type:
 
 ```
 assistant_text | tool_use | tool_result | permission_request
-| permission_resolved | turn_result | state | error
+| permission_resolved | question_request | question_resolved
+| turn_result | state | error | stream_event
 ```
+
+`stream_event` is the ephemeral one: it is published to the bus and the live SSE
+stream but never written to the event log (see below). Every other member is
+durable.
 
 The UI never parses raw SDK shapes. When the SDK's message types change, one file
 changes.
@@ -328,6 +365,21 @@ Two SSE endpoints, fed by an in-process event bus:
 emits token-level deltas, which are valuable for watching output appear and
 ruinous for a SQLite table. They are published to the live per-session stream
 only; the durable record is the completed assistant message.
+
+"Streamed but never persisted" means exactly that, and the distinction is easy to
+get half-right: an implementation that simply *drops* deltas pays the full
+token-delta cost across the SDK boundary and delivers none of the value. Deltas
+are normalized as an ephemeral `stream_event`, published to the bus, and emitted
+on the per-session SSE stream **without an event row and without an SSE `id:`
+line** — so they never enter `listEvents` replay and never perturb a `seq` or a
+`Last-Event-ID` cursor.
+
+**Every park resolution is recorded.** When a park is settled by anything other
+than an operator decision — an abort, a stop, or a failing stream — Rowan still
+appends a `permission_resolved` / `question_resolved` event with
+`decision: "deny"` and a reason. Without it, a replayed transcript ends on an
+unresolved `permission_request` and renders a permission card that can never be
+actioned, since the decision endpoint would answer `409`.
 
 ## User interface
 

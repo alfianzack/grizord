@@ -15,10 +15,12 @@ import type { PtyLike } from './pty-manager.ts';
 
 /** The slice of ssh2's Client we depend on. */
 export interface SshClientLike {
-  // `any` here (not `never`) because implementers register concrete-typed callbacks
-  // for a single generic event name; `never` would reject any real callback shape
-  // when a class implements this interface directly (as the test's FakeClient does).
-  on(event: string, cb: (arg: any) => void): unknown;
+  // `unknown` here (not the brief's `never`) because a class implementing this
+  // interface directly — as the test's FakeClient does — cannot satisfy an `on`
+  // whose callback parameter is `never`: TypeScript's method-bivariance relaxation
+  // does not reach into the nested callback type. `unknown` typechecks cleanly
+  // against both the fake and every registration below.
+  on(event: string, cb: (arg: unknown) => void): unknown;
   connect(config: Record<string, unknown>): void;
   shell(
     opts: { cols: number; rows: number; term: string },
@@ -88,7 +90,7 @@ export function connectSsh(t: SshTarget, deps: SshDeps): Promise<PtyLike> {
 
   return new Promise<PtyLike>((resolve, reject) => {
     let settled = false;
-    /** The reason the host key check failed, so `error` can report it usefully. */
+    /** The reason the host key check failed, so `error`/`close` can report it usefully. */
     let rejection: Error | null = null;
 
     const done = (fn: () => void) => { if (!settled) { settled = true; fn(); } };
@@ -97,12 +99,25 @@ export function connectSsh(t: SshTarget, deps: SshDeps): Promise<PtyLike> {
       done(() => reject(rejection ?? readable(err, t.host)));
     }) as never);
 
+    // ssh2 clears the readyTimeout and emits a plain socket 'close' — no 'error' —
+    // when the far end drops the connection before 'ready' (hosts.deny, MaxStartups
+    // throttling, a non-SSH service on the port, a server that hangs up after the
+    // banner). Without this, the promise would never settle and the client would
+    // leak. Guarded by the same `done()`, so it is inert after a successful resolve.
+    client.on('close', (() => {
+      done(() => reject(rejection ?? new Error(`${t.host} closed the connection`)));
+    }));
+
     client.on('ready', (() => {
       client.shell({ cols: t.cols, rows: t.rows, term: 'xterm-256color' }, (err, stream) => {
-        if (err) { done(() => reject(new Error(`could not open a shell on ${t.host}`))); return; }
+        if (err) {
+          client.end(); // authenticated but the channel never opened — don't leak it.
+          done(() => reject(new Error(`could not open a shell on ${t.host}`)));
+          return;
+        }
         done(() => resolve(wrap(client, stream)));
       });
-    }) as never);
+    }));
 
     client.connect({
       host: t.host,
@@ -118,11 +133,23 @@ export function connectSsh(t: SshTarget, deps: SshDeps): Promise<PtyLike> {
       hostVerifier: (key: Buffer, cb: (ok: boolean) => void) => {
         const fp = fingerprint(key);
         if (t.knownFp === null) {
-          void deps.trustHostKey(fp, t.host).then((ok) => {
-            if (ok) deps.rememberHostKey(fp);
-            else rejection = new Error(`host key for ${t.host} was not trusted`);
-            cb(ok);
-          });
+          void deps.trustHostKey(fp, t.host).then(
+            (ok) => {
+              // A human can take long enough comparing a fingerprint that readyTimeout
+              // (or a transport failure) settles the promise first. Don't persist trust
+              // for a connection that has already been given up on.
+              if (ok) { if (!settled) deps.rememberHostKey(fp); }
+              else rejection = new Error(`host key for ${t.host} was not trusted`);
+              cb(ok);
+            },
+            () => {
+              // The prompt itself failed (IPC error, window destroyed, …). Treat it as
+              // a refusal rather than leaving `cb` uncalled — which would stall the
+              // handshake until readyTimeout and, worse, leave this rejection unhandled.
+              rejection = new Error('could not confirm the host key');
+              cb(false);
+            },
+          );
           return;
         }
         if (t.knownFp !== fp) {
@@ -140,12 +167,16 @@ export function connectSsh(t: SshTarget, deps: SshDeps): Promise<PtyLike> {
 }
 
 function wrap(client: SshClientLike, stream: SshStreamLike): PtyLike {
+  /** The real exit status, when the remote shell reports one before closing. */
+  let exitCode = 0;
+  stream.on('exit', ((code: number) => { exitCode = code; }) as never);
+
   return {
     onData(cb) {
       stream.on('data', ((chunk: Buffer | string) => cb(chunk.toString())) as never);
     },
     onExit(cb) {
-      stream.on('close', (() => cb({ exitCode: 0 })) as never);
+      stream.on('close', () => cb({ exitCode }));
     },
     write(data) { stream.write(data); },
     resize(cols, rows) { stream.setWindow(rows, cols); },

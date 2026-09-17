@@ -12,12 +12,15 @@ class FakeClient implements SshClientLike {
   ended = false;
   stream = new FakeStream();
   shellOpts: { cols: number; rows: number } | null = null;
+  /** Set by a test to make `shell()` fail instead of succeeding. */
+  shellErr: Error | null = null;
   #handlers = new Map<string, (arg: unknown) => void>();
 
   on(event: string, cb: (arg: unknown) => void) { this.#handlers.set(event, cb); return this; }
   connect(cfg: Record<string, unknown>) { this.config = cfg; }
   shell(opts: { cols: number; rows: number }, cb: (e: Error | null, s: SshStreamLike) => void) {
     this.shellOpts = opts;
+    if (this.shellErr) { cb(this.shellErr, this.stream); return; }
     cb(null, this.stream);
   }
   end() { this.ended = true; }
@@ -26,6 +29,12 @@ class FakeClient implements SshClientLike {
   becomeReady() { this.#handlers.get('ready')?.(undefined); }
   /** Simulate a transport-level failure. */
   fail(err: Error) { this.#handlers.get('error')?.(err); }
+  /**
+   * Simulate the far end dropping the connection with no 'error' at all — a clean
+   * FIN before 'ready' (hosts.deny, MaxStartups throttling, a non-SSH service, a
+   * server that hangs up after the banner).
+   */
+  hangUp() { this.#handlers.get('close')?.(undefined); }
   /**
    * Runs the hostVerifier the way ssh2 does — including the part that matters:
    * a refusal aborts the handshake with an error, which is what makes
@@ -45,10 +54,12 @@ class FakeStream implements SshStreamLike {
   closed = false;
   #data: ((c: Buffer | string) => void)[] = [];
   #close: (() => void)[] = [];
+  #exit: ((code: number) => void)[] = [];
 
   on(event: string, cb: (...a: never[]) => void) {
     if (event === 'data') this.#data.push(cb as (c: Buffer | string) => void);
     if (event === 'close') this.#close.push(cb as () => void);
+    if (event === 'exit') this.#exit.push(cb as (code: number) => void);
     return this;
   }
   write(d: string) { this.written.push(d); }
@@ -56,6 +67,8 @@ class FakeStream implements SshStreamLike {
   close() { this.closed = true; }
 
   emit(d: string) { for (const cb of this.#data) cb(Buffer.from(d, 'utf8')); }
+  /** Simulate the remote command exiting, as ssh2 does — before the channel closes. */
+  exit(code: number) { for (const cb of this.#exit) cb(code); }
   finish() { for (const cb of this.#close) cb(); }
 }
 
@@ -119,6 +132,44 @@ describe('connectSsh host key policy', () => {
     await expect(client.verify(KEY)).resolves.toBe(false);
     await expect(promise).rejects.toThrow(/not trusted/i);
   });
+
+  it('treats a failing trust prompt as a refusal, not a hang', async () => {
+    const client = new FakeClient();
+    const promise = connectSsh({ ...target, knownFp: null }, {
+      trustHostKey: async () => { throw new Error('dialog crashed'); },
+      rememberHostKey: () => {},
+      makeClient: () => client,
+    });
+    await expect(client.verify(KEY)).resolves.toBe(false);
+    await expect(promise).rejects.toThrow(/confirm the host key/i);
+  });
+
+  it('does not remember a host key once the connection has already failed while asking', async () => {
+    const client = new FakeClient();
+    const remembered: string[] = [];
+    let releaseTrust: (ok: boolean) => void = () => {};
+    const trust = new Promise<boolean>((resolve) => { releaseTrust = resolve; });
+    const promise = connectSsh({ ...target, knownFp: null }, {
+      trustHostKey: () => trust,
+      rememberHostKey: (fp) => remembered.push(fp),
+      makeClient: () => client,
+    });
+
+    // The operator is being asked; nothing has answered yet.
+    const verifier = client.config.hostVerifier as (k: Buffer, cb: (ok: boolean) => void) => void;
+    verifier(KEY, () => {});
+
+    // The transport gives up (e.g. readyTimeout) before the operator answers.
+    client.fail(Object.assign(new Error('raw ssh2 text'), { code: 'ETIMEDOUT' }));
+    await expect(promise).rejects.toThrow(/timed out/i);
+
+    // The operator finally says "yes", after the connection is already dead.
+    releaseTrust(true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(remembered).toEqual([]);
+  });
 });
 
 describe('connectSsh session', () => {
@@ -129,7 +180,31 @@ describe('connectSsh session', () => {
     expect(client.config.host).toBe('10.0.0.5');
     expect(client.config.port).toBe(22);
     expect(client.config.username).toBe('root');
+    // The password does appear here — this is the one place it is allowed to.
+    expect(client.config.password).toBe(target.password);
     expect(client.shellOpts).toMatchObject({ cols: 80, rows: 24 });
+
+    // The claim in this test's title: even when the underlying library's raw
+    // error text happens to contain the password, the message we surface must not.
+    const leak = harness();
+    leak.client.fail(Object.assign(new Error(`raw ssh2 text: ${target.password}`), { code: 'ECONNREFUSED' }));
+    const err = await leak.promise.catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).not.toContain(target.password);
+  });
+
+  it('rejects if the server closes the connection before it becomes ready', async () => {
+    const { client, promise } = harness();
+    client.hangUp();
+    await expect(promise).rejects.toThrow(/closed the connection/i);
+  });
+
+  it('cleans up the client when the remote shell fails to open', async () => {
+    const { client, promise } = harness();
+    client.shellErr = new Error('channel open failed');
+    client.becomeReady();
+    await expect(promise).rejects.toThrow(/could not open a shell/i);
+    expect(client.ended).toBe(true);
   });
 
   it('exposes the stream as a PtyLike', async () => {
@@ -152,7 +227,18 @@ describe('connectSsh session', () => {
     expect(client.ended).toBe(true);
   });
 
-  it('reports an exit when the remote shell closes', async () => {
+  it('reports the real exit code sent by the remote shell', async () => {
+    const { client, promise } = harness();
+    client.becomeReady();
+    const pty = await promise;
+    const codes: number[] = [];
+    pty.onExit((e) => codes.push(e.exitCode));
+    client.stream.exit(3);
+    client.stream.finish();
+    expect(codes).toEqual([3]);
+  });
+
+  it('falls back to exit code 0 when the remote shell reports none', async () => {
     const { client, promise } = harness();
     client.becomeReady();
     const pty = await promise;

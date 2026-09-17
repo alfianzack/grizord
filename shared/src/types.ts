@@ -70,6 +70,33 @@ export interface Session {
   origin: SessionOrigin;
 }
 
+export interface QuestionOption {
+  label: string;
+  description: string;
+  preview?: string;
+}
+
+export interface Question {
+  question: string;
+  header: string;
+  options: QuestionOption[];
+  multiSelect: boolean;
+}
+
+/**
+ * A tool call or clarifying question currently parked awaiting the operator.
+ * Lives in memory on the LiveSession, so it is attached to summaries by the
+ * Supervisor rather than read from SQLite.
+ */
+export interface PendingRequest {
+  requestId: string;
+  kind: 'permission' | 'question';
+  toolName: string;
+  input: Record<string, unknown>;
+  questions: Question[] | null;
+  since: number;
+}
+
 export interface SessionSummary {
   id: string;
   agentId: string;
@@ -82,4 +109,5 @@ export interface SessionSummary {
   endedAt: number | null;
   origin: SessionOrigin;
   parentSessionId: string | null;
+  pendingRequest: PendingRequest | null;
 }

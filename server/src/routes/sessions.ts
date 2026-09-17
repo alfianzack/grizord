@@ -23,7 +23,14 @@ export function sessionRoutes(db: Database, supervisor: Supervisor): Hono {
       : { error: 'not found', status: 404 };
   }
 
-  app.get('/', (c) => c.json(listSessionSummaries(db)));
+  app.get('/', (c) =>
+    c.json(
+      listSessionSummaries(db).map((s) => ({
+        ...s,
+        pendingRequest: supervisor.pendingRequestOf(s.id),
+      })),
+    ),
+  );
 
   app.post('/', async (c) => {
     const body = (await c.req.json()) as StartInput;

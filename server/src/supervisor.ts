@@ -1,5 +1,5 @@
 import type { Database } from 'better-sqlite3';
-import type { Session } from '@rowan/shared';
+import type { PendingRequest, Session } from '@rowan/shared';
 import { getAgent } from './db/agents.ts';
 import { createSession, getSession, patchSession, findStaleSessions } from './db/sessions.ts';
 import { appendEvent } from './db/events.ts';
@@ -29,6 +29,11 @@ export class Supervisor {
 
   get(id: string): LiveSession | undefined {
     return this.#live.get(id);
+  }
+
+  /** Null when the session is not live or has nothing parked. */
+  pendingRequestOf(id: string): PendingRequest | null {
+    return this.#live.get(id)?.pendingRequest ?? null;
   }
 
   start(input: StartInput): Session {

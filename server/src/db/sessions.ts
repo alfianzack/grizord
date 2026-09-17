@@ -94,6 +94,7 @@ export function listSessionSummaries(db: Database): SessionSummary[] {
     endedAt: r.ended_at,
     origin: r.origin as SessionOrigin,
     parentSessionId: r.parent_session_id,
+    pendingRequest: null,
   }));
 }
 

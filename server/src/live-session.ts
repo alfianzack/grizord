@@ -1,6 +1,8 @@
 import type { Database } from 'better-sqlite3';
 import { ulid } from 'ulid';
-import type { Agent, RowanEvent, RowanEventType, SessionState, SessionSummary } from '@rowan/shared';
+import type {
+  Agent, PendingRequest, Question, RowanEvent, RowanEventType, SessionState, SessionSummary,
+} from '@rowan/shared';
 import { PushQueue } from './push-queue.ts';
 import { normalize } from './normalize.ts';
 import { appendEvent } from './db/events.ts';
@@ -40,6 +42,8 @@ interface Park {
   kind: 'permission' | 'question';
   toolName: string;
   input: Record<string, unknown>;
+  /** When this park was created, so the operator sees the oldest request first. */
+  since: number;
   /** Returns true if this call actually settled the park, false if it was already settled. */
   settle: (result: PermissionResult) => boolean;
 }
@@ -110,6 +114,27 @@ export class LiveSession {
   /** True once the session has reached a terminal state. */
   get ended(): boolean {
     return this.#finished;
+  }
+
+  /**
+   * The park the operator should act on next. Permission-dominant and oldest-first,
+   * mirroring #syncParkState so the dashboard card always matches session state.
+   */
+  get pendingRequest(): PendingRequest | null {
+    const parks = [...this.#parks.values()];
+    const next =
+      parks.find((p) => p.kind === 'permission') ?? parks[0] ?? null;
+    if (!next) return null;
+    return {
+      requestId: next.id,
+      kind: next.kind,
+      toolName: next.toolName,
+      input: next.input,
+      questions: next.kind === 'question'
+        ? ((next.input.questions as Question[] | undefined) ?? [])
+        : null,
+      since: next.since,
+    };
   }
 
   /**
@@ -187,6 +212,7 @@ export class LiveSession {
         kind,
         toolName,
         input,
+        since: Date.now(),
         settle: (result: PermissionResult): boolean => {
           if (settled) return false;
           settled = true;
@@ -338,6 +364,7 @@ export class LiveSession {
       endedAt: row.endedAt,
       origin: row.origin,
       parentSessionId: row.parentSessionId,
+      pendingRequest: this.pendingRequest,
     };
     this.#deps.bus.publishSummary(summary);
   }

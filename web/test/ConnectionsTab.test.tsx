@@ -273,6 +273,44 @@ describe('ConnectionsTab', () => {
     expect(ssh.connect).toHaveBeenCalledWith('c1', undefined);
   });
 
+  it('drops the reconnect control when a pane outlives the connection behind it', async () => {
+    // The pane carries a connectionId, but the row behind it is gone. Trusting
+    // that id blindly leaves a button that closes the pane and then silently
+    // does nothing — worse than the inert control this whole feature replaced.
+    // With nothing to reopen, the right answer is no button at all.
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
+    await screen.findByTestId('terminal-pane');
+    expect(screen.getByRole('button', { name: /reconnect ssh:1/i })).toBeTruthy();
+
+    ssh.list.mockResolvedValue([]);          // deleted out from under the open pane
+    await userEvent.click(screen.getByRole('button', { name: /delete vps/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /^delete$/i }));
+
+    // The shell stays open and visible — only the way to redial it is gone.
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /reconnect ssh:1/i })).toBeNull());
+    expect(screen.getByTestId('terminal-pane')).toBeTruthy();
+  });
+
+  it('asks for the password again when reconnecting a connection that has none saved', async () => {
+    // Dialling straight away would fail with "no password for X — edit the
+    // connection to save one", which sends the operator to the wrong place:
+    // this connection is meant to be asked every time.
+    ssh.list.mockResolvedValue([noPassword]);
+    render(<ConnectionsTab desktop />);
+    await userEvent.click(await screen.findByRole('button', { name: /connect to bare/i }));
+    await userEvent.type(await screen.findByLabelText(/password/i), 'typed-once');
+    await userEvent.click(screen.getByRole('button', { name: /^connect$/i }));
+    await screen.findByTestId('terminal-pane');
+
+    ssh.connect.mockClear();
+    await userEvent.click(screen.getByRole('button', { name: /reconnect ssh:1/i }));
+
+    expect(await screen.findByLabelText(/password/i)).toBeTruthy();
+    expect(ssh.connect).not.toHaveBeenCalled();
+  });
+
   it('reconnects a re-adopted remote pane by matching its label to a saved connection', async () => {
     // A pane recovered from pty.list() after a reload never went through this
     // component's own connect(), so it starts with no known connectionId. It

@@ -68,7 +68,7 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
         const known = new Set(prev.map((i) => i.id));
         const adopted = shells
           .filter((s) => s.kind === 'ssh' && !known.has(s.sessionId))
-          // connectionId is resolved lazily (see reconnectableId below) against
+          // connectionId is resolved lazily (see `reconnectable` below) against
           // whatever `connections` holds at reconnect time, rather than here —
           // this effect can run before refresh() has loaded that list.
           .map((s) => ({ id: s.sessionId, title: s.label, connectionId: null }));
@@ -94,36 +94,41 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
     }
   }, []);
 
+  const start = useCallback((c: Connection) => {
+    // A connection with no saved password needs one for this attempt only; it is
+    // never written anywhere.
+    if (c.hasPassword) void connect(c);
+    else setMode({ kind: 'password', connection: c });
+  }, [connect]);
+
   /**
-   * The connection that opened a pane — known directly, or resolved by
-   * matching the pane's label against the saved connections list for a pane
-   * recovered from `pty.list()`. Null when neither resolves, e.g. the
-   * connection was deleted while the shell was still open.
+   * The connection a pane can be reopened from.
+   *
+   * A pane knows its own id, but that is not enough on its own: the row behind
+   * it can have been deleted while the shell was still open. So the id only
+   * counts if it still resolves. A pane recovered from `pty.list()` after a
+   * reload has no id at all and falls back to matching its label.
    */
-  const reconnectableId = useCallback((pane: OpenPane): string | null => {
-    if (pane.connectionId) return pane.connectionId;
-    return connections.find((c) => labelFor(c) === pane.title)?.id ?? null;
+  const reconnectable = useCallback((pane: OpenPane): Connection | null => {
+    const byId = pane.connectionId
+      ? connections.find((c) => c.id === pane.connectionId)
+      : undefined;
+    return byId ?? connections.find((c) => labelFor(c) === pane.title) ?? null;
   }, [connections]);
 
-  /** Kills the dead pane and dials the same connection again. */
+  /** Kills the dead pane and opens the same connection again. */
   const reconnect = useCallback((pane: OpenPane) => {
-    const connectionId = reconnectableId(pane);
-    if (!connectionId) {
+    const conn = reconnectable(pane);
+    if (!conn) {
       setError('that connection no longer exists — reopen it from the connections list.');
       return;
     }
     setOpen((prev) => prev.filter((i) => i.id !== pane.id));
     void getBridge()?.pty.kill(pane.id);
-    const conn = connections.find((c) => c.id === connectionId);
-    if (conn) void connect(conn);
-  }, [connections, connect, reconnectableId]);
-
-  function start(c: Connection) {
-    // A connection with no saved password needs one for this attempt only; it is
-    // never written anywhere.
-    if (c.hasPassword) void connect(c);
-    else setMode({ kind: 'password', connection: c });
-  }
+    // Through `start`, not `connect`: a connection with no saved password must
+    // be asked for one again rather than told to go and save one.
+    start(conn);
+  }, [reconnectable, start]);
 
   async function save(draft: ConnectionDraft) {
     const ssh = getBridge()?.ssh;
@@ -320,11 +325,12 @@ export function ConnectionsTab({ desktop }: { desktop: boolean }) {
       ) : (
         <TerminalGrid
           items={open.map((pane): GridItem => {
-            const connectionId = reconnectableId(pane);
+            // null hides the control entirely: a pane with nothing to reopen
+            // must not offer a button, which is the defect this replaced.
             return {
               id: pane.id,
               title: pane.title,
-              onRestart: connectionId ? () => reconnect(pane) : null,
+              onRestart: reconnectable(pane) ? () => reconnect(pane) : null,
             };
           })}
           onClose={closePane}

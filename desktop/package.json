@@ -9,7 +9,7 @@
     "build": "node build.mjs",
     "start": "npm run build && electron .",
     "pretest": "node ../scripts/abi.mjs node",
-    "pack": "node ../scripts/abi.mjs electron && npm run build --workspace @rowan/web && npm run build && electron-builder --win --publish never"
+    "dist": "electron-builder --win --publish never"
   },
   "dependencies": {
     "better-sqlite3": "^11.10.0",

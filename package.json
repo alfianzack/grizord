@@ -15,6 +15,7 @@
     "test": "npm run abi:node && npm test --workspace server && npm test --workspace web && npm test --workspace desktop",
     "abi:node": "node scripts/abi.mjs node",
     "abi:electron": "node scripts/abi.mjs electron",
-    "desktop": "npm run abi:electron && npm run build --workspace web && npm run build --workspace desktop && electron desktop"
+    "desktop": "npm run abi:electron && npm run build --workspace web && npm run build --workspace desktop && electron desktop",
+    "pack": "npm run abi:electron && npm run build --workspace web && npm run build --workspace desktop && npm run dist --workspace desktop"
   }
 }

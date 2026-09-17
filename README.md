@@ -61,12 +61,21 @@ npm run dev:server && npm run dev:web    # browser, no terminals
 ## Build a Windows installer
 
 ```bash
-npm run pack --workspace desktop
+npm run pack
 ```
 
-Produces `desktop/release/Rowan Setup <version>.exe` — an NSIS installer that
-lets you choose the install directory and makes a desktop shortcut. The app
-stores its database in `%APPDATA%/Rowan`.
+Run it from the repo root. It switches the native binary to the Electron ABI,
+builds the UI and the main bundle, then runs electron-builder.
+
+Two outputs land in `desktop/release/`:
+
+- **`Rowan Setup <version>.exe`** — the installer  (NSIS): choose the install
+  directory, get a desktop shortcut.
+- **`win-unpacked/Rowan.exe`** — the same app, unpacked. Runs directly with no
+  install, and is handy for checking a build before shipping it.
+
+The app stores its database in `%APPDATA%/Rowan`, separate from the development
+one under `server/`.
 
 Two things the packaging depends on, both easy to break:
 

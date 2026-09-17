@@ -7,3 +7,5 @@ dist/
 *.tsbuildinfo
 .next/
 next-env.d.ts
+*.db-shm
+*.db-wal

@@ -21,6 +21,7 @@ import { summariesWithPending } from '../../server/src/summaries.ts';
 import { Supervisor, type StartInput } from '../../server/src/supervisor.ts';
 import { Bus } from '../../server/src/bus.ts';
 import { realQuery } from '../../server/src/sdk.ts';
+import type { QueryFn } from '../../server/src/sdk.ts';
 
 const ALLOWED_MODES = ['default', 'plan'];
 
@@ -29,10 +30,14 @@ export class Backend {
   readonly bus: Bus;
   readonly supervisor: Supervisor;
 
-  constructor(dbPath: string) {
+  /**
+   * queryFn is injected, like everywhere else that touches the Agent SDK, so
+   * these behaviours can be tested without spawning a real agent.
+   */
+  constructor(dbPath: string, queryFn: QueryFn = realQuery) {
     this.db = openDb(dbPath);
     this.bus = new Bus();
-    this.supervisor = new Supervisor(this.db, this.bus, realQuery);
+    this.supervisor = new Supervisor(this.db, this.bus, queryFn);
   }
 
   /** Sessions left live by a previous run belong to a process that is gone. */

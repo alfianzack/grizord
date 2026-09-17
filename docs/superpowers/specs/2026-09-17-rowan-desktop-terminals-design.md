@@ -1,12 +1,13 @@
 # Rowan Desktop — a shell per session, tiled
 
 **Date:** 2026-09-17
-**Status:** Approved design, ready for implementation planning
+**Status:** Implemented. Revised after building it — the process model in the
+first draft did not survive contact with Electron; see *Why not three processes*.
 **Builds on:** `2026-09-17-rowan-agent-monitoring-design.md` (backend + web UI, both shipped)
 
 ## Purpose
 
-Rowan today is two servers and a browser tab. This turns it into a desktop
+Rowan began as two servers and a browser tab. This turns it into a desktop
 application whose main screen is a **tiled grid of live sessions, each with a real
 shell open in that session's folder**.
 
@@ -19,8 +20,8 @@ terminal, is what makes supervising several agents practical.
 
 **In scope**
 
-- An Electron application that launches the backend and the web UI itself, so
-  running Rowan is one double-click rather than two terminals.
+- An Electron application that runs the supervisor itself, so Rowan is one
+  double-click rather than two terminals and two ports.
 - A real PTY per session, in that session's working directory, that the operator
   can type into.
 - A tiled grid showing several sessions at once, each tile carrying its agent's
@@ -30,7 +31,8 @@ terminal, is what makes supervising several agents practical.
 
 **Out of scope**
 
-- Replacing the existing web UI. It keeps working in a browser, without terminals.
+- Replacing the existing web UI. It keeps working in a browser, over HTTP,
+  without terminals.
 - Letting the agent drive the operator's shell. The agent has its own `Bash` tool,
   gated by permission cards; the operator's shell is the operator's.
 - Remote or multi-machine use, session sharing, or terminal recording/playback.
@@ -44,70 +46,71 @@ terminal, is what makes supervising several agents practical.
    data over IPC, never as a module handle.
 2. **Windows uses ConPTY**, which requires Windows 10 1809 or later. The target
    machine is Windows 11.
-3. **Native modules must be rebuilt against Electron's ABI** (`@electron/rebuild`),
-   not Node's. `node-pty` always; `better-sqlite3` too if the backend is ever
-   moved in-process (it is not, in this design).
-4. **The backend is not modified.** It already reads `PORT` and `ROWAN_DB` from
-   the environment (`server/src/main.ts:8,23`), which is exactly what the desktop
-   app needs to inject. Any change that requires editing the backend should be
-   treated as a signal the design has drifted.
+3. **Native modules and the ABI split.** `node-pty` loads unchanged under both
+   runtimes — no rebuild needed, contrary to the original assumption. But
+   `better-sqlite3` needs ABI 130 for Electron 33 while Node 24 needs 137, and
+   the backend *is* in-process now, so both are required. One `node_modules`
+   cannot hold both binaries: they live in `.abi/` and `npm test` /
+   `npm run desktop` select the right one.
+4. **The backend source is reused, not modified.** `Backend` wraps the same
+   repositories and the same `Supervisor` the HTTP routes use, and both call
+   `summariesWithPending` rather than building summaries themselves — two paths
+   growing separate copies of that is what broke the dashboard once already.
 5. **The permission path is untouchable.** Nothing in this design may auto-approve,
    pre-approve, or hide a tool call. A tile for a parked session shows the same
    full-input approve/deny card as the dashboard.
 
 ## Architecture
 
+**One process. No HTTP, no localhost.** The session supervisor runs inside
+Electron main; the renderer reaches it over IPC.
+
 ```
-Electron main (Node)
-├── spawns   server/   Hono + Agent SDK + SQLite      → port A
-├── spawns   web/      next start (production)         → port B
-├── owns     PtyManager   Map<sessionId, LiveShell>    (node-pty / ConPTY)
-└── creates  BrowserWindow → http://localhost:<B>/grid
-             renderer: existing Next UI + terminal grid (xterm.js)
-             contextIsolation: true, nodeIntegration: false
+Electron main (Node, ESM bundle)
+├── Backend        Supervisor + repositories + SQLite, in-process
+├── PtyManager     Map<sessionId, LiveShell>  (node-pty, ConPTY)
+├── app:// handler serves the static UI export from disk
+└── BrowserWindow  contextIsolation on, nodeIntegration off
 ```
 
-Three processes is the honest cost of leaving the shipped UI untouched. The
-alternative — static-exporting the UI and dropping the Next server — requires
-changing `/sessions/[id]` to a query or hash route, and is recorded below as a
-deliberate later optimization rather than part of this work.
+The browser build still exists and still speaks HTTP to `server/`. `api.ts` and
+both stream hooks choose their transport from whether the Electron bridge is
+present, so one UI serves both without a fork.
 
-### Startup is sequenced, not raced
+### Why not three processes
 
-Main spawns the backend, polls `GET /api/agents` until it answers, then spawns
-Next, polls `/`, then creates the window. A splash window names the current
-stage. A stage that does not come up within 30 seconds surfaces that child's
-captured stderr rather than hanging on a white screen.
+The first attempt spawned the backend and a Next server as children. Running it
+killed that design in three steps, each worth recording:
 
-Loading the window before its dependencies are up produces a failed-fetch flash
-on every launch. The browser version gets away with this because the operator
-starts the servers and opens the tab when ready; a desktop app has no such excuse.
+- `process.execPath` inside Electron is `electron.exe`, not node, so the backend
+  launched as a second Electron app and silently served nothing.
+- Electron 33 bundles Node 20, which rejects `--experimental-strip-types`. The
+  backend runs TypeScript directly, so Electron could not start it at all.
+- The server's imports carry explicit `.ts` extensions, which `tsc` only accepts
+  under `noEmit` — so compiling it to plain JS was not the quick fix either.
 
-### Ports are discovered, not assumed
+esbuild bundles the server source into main and resolves all three.
 
-8787 and 3000 are routinely taken on a development machine — by another Rowan, or
-by anything else. Main asks the OS for two free ports and passes them to the
-children as `PORT`, along with `ROWAN_DB`, and injects the backend's URL into the
-renderer as `NEXT_PUBLIC_ROWAN_API`.
+### The UI is a static export served over `app://`
 
-Hardcoding the ports risks the desktop app silently attaching to a *different*
-Rowan's backend — showing one instance's sessions while typing into another's
-folders. Failing to start is better than attaching to the wrong thing.
+`output: 'export'`, loaded from disk. `file://` cannot resolve the absolute asset
+paths an export emits (`/_next/...`), so a custom privileged scheme gives them a
+real origin and the app behaves like the browser build it was tested as.
 
-### Shutdown kills everything
+A static export cannot enumerate session ids, so the session screen takes its id
+from a query parameter: `/session?id=…` rather than `/sessions/[id]`.
 
-On `window-all-closed` and `before-quit`, main kills every PTY, then both
-children, and waits for exit before quitting. Electron does not do this: an
-orphaned `next start` and a live agent supervisor holding the SQLite file would
-outlive the window, and the next launch would find its ports taken and its
-database locked.
+### Errors cross IPC as an envelope, not a throw
 
-### The database moves
+IPC serializes only `Error.message`, and the UI branches on `status === 409`
+("already resolved", "already ended") to keep those calm rather than alarming.
+Main therefore returns `{ok:false, status, message}` and maps its error messages
+onto the same statuses the HTTP routes return.
 
-A packaged application has no meaningful working directory, so main passes
-`ROWAN_DB = <userData>/rowan.db`. The existing development database at
-`server/rowan.db` is not migrated; the README gains one line on copying it across
-if the operator wants their saved agents.
+### The database
+
+`app.getPath('userData')/rowan.db`. The development database at
+`server/rowan.db` is not migrated; the README notes how to copy it across.
 
 ## PTY manager
 
@@ -158,6 +161,14 @@ window.rowan = {
     onData(sessionId: string, cb: (chunk: string) => void): () => void;
     onExit(sessionId: string, cb: (code: number) => void): () => void;
     list(): Promise<Array<{ sessionId: string; state: 'live' | 'exited' }>>;
+  },
+  data: {
+    // Replaces the HTTP API inside the desktop app. One channel, a closed set of
+    // operation names, so adding a channel is a deliberate act rather than a side
+    // effect of adding a feature.
+    call(op: DataOp, ...args): Promise<{ok: true, value} | {ok: false, status, message}>;
+    onSummary(cb): () => void;              // replaces the dashboard SSE stream
+    onSessionEvent(sessionId, cb): () => void; // replaces the per-session stream
   },
   app: {
     pickFolder(): Promise<string | null>;

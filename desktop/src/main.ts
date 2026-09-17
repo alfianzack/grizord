@@ -7,6 +7,7 @@ import * as nodePty from 'node-pty';
 import { Backend } from './backend.js';
 import { PtyManager } from './pty-manager.js';
 import { CHANNELS, type DataOp } from './channels.js';
+import { statusFor } from './status.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 
@@ -16,22 +17,6 @@ let win: BrowserWindow | null = null;
 
 /** Session directories, resolved by main. The renderer never supplies one. */
 const cwdBySession = new Map<string, string>();
-
-/**
- * Maps a backend error message onto the status the UI already branches on, so
- * the IPC transport behaves exactly like the HTTP one it replaces.
- */
-function statusFor(message: string): number {
-  const m = message.toLowerCase();
-  if (m === 'not found') return 404;
-  if (
-    m.includes('already ended') ||
-    m.includes('is parked on this session') ||
-    m.includes('cannot be deleted')
-  ) return 409;
-  if (m.includes('is required') || m.includes('must be')) return 400;
-  return 500;
-}
 
 function defaultShell(): string {
   if (process.platform === 'win32') return process.env.COMSPEC || 'powershell.exe';

@@ -32,6 +32,8 @@ describe('state grouping', () => {
     expect(stateGroup('awaiting_input')).toBe('idle');
     expect(stateGroup('done')).toBe('done');
     expect(stateGroup('error')).toBe('done');
+    expect(stateGroup('starting')).toBe('running');
+    expect(stateGroup('stopping')).toBe('running');
   });
   it('labels states for humans', () => {
     expect(stateLabel('awaiting_permission')).toBe('needs you');

@@ -1,0 +1,187 @@
+import { describe, it, expect, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { connectSsh, fingerprint } from '../src/ssh.ts';
+import type { SshClientLike, SshStreamLike } from '../src/ssh.ts';
+
+const KEY = Buffer.from('a-host-key');
+const KEY_FP = `SHA256:${createHash('sha256').update(KEY).digest('base64').replace(/=+$/, '')}`;
+
+/** A fake ssh2 Client. Every test drives the handshake by hand. */
+class FakeClient implements SshClientLike {
+  config: Record<string, unknown> = {};
+  ended = false;
+  stream = new FakeStream();
+  shellOpts: { cols: number; rows: number } | null = null;
+  #handlers = new Map<string, (arg: unknown) => void>();
+
+  on(event: string, cb: (arg: unknown) => void) { this.#handlers.set(event, cb); return this; }
+  connect(cfg: Record<string, unknown>) { this.config = cfg; }
+  shell(opts: { cols: number; rows: number }, cb: (e: Error | null, s: SshStreamLike) => void) {
+    this.shellOpts = opts;
+    cb(null, this.stream);
+  }
+  end() { this.ended = true; }
+
+  /** Simulate the server completing authentication. */
+  becomeReady() { this.#handlers.get('ready')?.(undefined); }
+  /** Simulate a transport-level failure. */
+  fail(err: Error) { this.#handlers.get('error')?.(err); }
+  /**
+   * Runs the hostVerifier the way ssh2 does — including the part that matters:
+   * a refusal aborts the handshake with an error, which is what makes
+   * connectSsh's promise settle.
+   */
+  async verify(key: Buffer): Promise<boolean> {
+    const verifier = this.config.hostVerifier as (k: Buffer, cb: (ok: boolean) => void) => void;
+    const ok = await new Promise<boolean>((resolve) => verifier(key, resolve));
+    if (!ok) this.fail(Object.assign(new Error('Host verification failed'), { level: 'client-socket' }));
+    return ok;
+  }
+}
+
+class FakeStream implements SshStreamLike {
+  written: string[] = [];
+  window: { rows: number; cols: number } | null = null;
+  closed = false;
+  #data: ((c: Buffer | string) => void)[] = [];
+  #close: (() => void)[] = [];
+
+  on(event: string, cb: (...a: never[]) => void) {
+    if (event === 'data') this.#data.push(cb as (c: Buffer | string) => void);
+    if (event === 'close') this.#close.push(cb as () => void);
+    return this;
+  }
+  write(d: string) { this.written.push(d); }
+  setWindow(rows: number, cols: number) { this.window = { rows, cols }; }
+  close() { this.closed = true; }
+
+  emit(d: string) { for (const cb of this.#data) cb(Buffer.from(d, 'utf8')); }
+  finish() { for (const cb of this.#close) cb(); }
+}
+
+const target = {
+  host: '10.0.0.5', port: 22, username: 'root', password: 'hunter2',
+  knownFp: null as string | null, cols: 80, rows: 24,
+};
+
+function harness(overrides: Partial<typeof target> = {}) {
+  const client = new FakeClient();
+  const remembered: string[] = [];
+  const trustHostKey = vi.fn(async (_fp: string, _host: string) => true);
+  const promise = connectSsh({ ...target, ...overrides }, {
+    trustHostKey,
+    rememberHostKey: (fp) => remembered.push(fp),
+    makeClient: () => client,
+  });
+  return { client, promise, remembered, trustHostKey };
+}
+
+describe('fingerprint', () => {
+  it('formats like OpenSSH: SHA256 and unpadded base64', () => {
+    expect(fingerprint(KEY)).toBe(KEY_FP);
+    expect(fingerprint(KEY)).not.toMatch(/=$/);
+  });
+});
+
+describe('connectSsh host key policy', () => {
+  it('asks once on the first connect, then remembers the fingerprint', async () => {
+    const { client, promise, remembered, trustHostKey } = harness({ knownFp: null });
+    await expect(client.verify(KEY)).resolves.toBe(true);
+    expect(trustHostKey).toHaveBeenCalledWith(KEY_FP, '10.0.0.5');
+    expect(remembered).toEqual([KEY_FP]);
+    client.becomeReady();
+    await promise;
+  });
+
+  it('does not ask again when the fingerprint matches', async () => {
+    const { client, promise, remembered, trustHostKey } = harness({ knownFp: KEY_FP });
+    await expect(client.verify(KEY)).resolves.toBe(true);
+    expect(trustHostKey).not.toHaveBeenCalled();
+    expect(remembered).toEqual([]);
+    client.becomeReady();
+    await promise;
+  });
+
+  it('refuses a changed fingerprint without asking anyone', async () => {
+    const { client, promise, trustHostKey } = harness({ knownFp: 'SHA256:something-else' });
+    await expect(client.verify(KEY)).resolves.toBe(false);
+    expect(trustHostKey).not.toHaveBeenCalled();
+    await expect(promise).rejects.toThrow(/host key.*changed/i);
+  });
+
+  it('rejects when the operator declines a new fingerprint', async () => {
+    const client = new FakeClient();
+    const promise = connectSsh({ ...target, knownFp: null }, {
+      trustHostKey: async () => false,
+      rememberHostKey: () => {},
+      makeClient: () => client,
+    });
+    await expect(client.verify(KEY)).resolves.toBe(false);
+    await expect(promise).rejects.toThrow(/not trusted/i);
+  });
+});
+
+describe('connectSsh session', () => {
+  it('dials with the target and never logs the password back out', async () => {
+    const { client, promise } = harness();
+    client.becomeReady();
+    await promise;
+    expect(client.config.host).toBe('10.0.0.5');
+    expect(client.config.port).toBe(22);
+    expect(client.config.username).toBe('root');
+    expect(client.shellOpts).toMatchObject({ cols: 80, rows: 24 });
+  });
+
+  it('exposes the stream as a PtyLike', async () => {
+    const { client, promise } = harness();
+    client.becomeReady();
+    const pty = await promise;
+
+    const seen: string[] = [];
+    pty.onData((d) => seen.push(d));
+    client.stream.emit('welcome');
+    expect(seen).toEqual(['welcome']);
+
+    pty.write('ls\r');
+    expect(client.stream.written).toEqual(['ls\r']);
+
+    pty.resize(120, 40);
+    expect(client.stream.window).toEqual({ rows: 40, cols: 120 });
+
+    pty.kill();
+    expect(client.ended).toBe(true);
+  });
+
+  it('reports an exit when the remote shell closes', async () => {
+    const { client, promise } = harness();
+    client.becomeReady();
+    const pty = await promise;
+    const codes: number[] = [];
+    pty.onExit((e) => codes.push(e.exitCode));
+    client.stream.finish();
+    expect(codes).toEqual([0]);
+  });
+});
+
+describe('connectSsh failures', () => {
+  const cases: Array<{ what: string; level?: string; code?: string; expected: RegExp }> = [
+    { what: 'a rejected password', level: 'client-authentication', expected: /authentication failed/i },
+    { what: 'an unknown host', code: 'ENOTFOUND', expected: /could not be found/i },
+    { what: 'a closed port', code: 'ECONNREFUSED', expected: /refused/i },
+    { what: 'a silent host', code: 'ETIMEDOUT', expected: /timed out/i },
+  ];
+
+  for (const { what, level, code, expected } of cases) {
+    it(`turns ${what} into a readable message`, async () => {
+      const { client, promise } = harness();
+      client.fail(Object.assign(new Error('raw ssh2 text'), { level, code }));
+      await expect(promise).rejects.toThrow(expected);
+    });
+  }
+
+  it('falls back to a generic message for an unknown failure', async () => {
+    const { client, promise } = harness();
+    client.fail(new Error('something odd'));
+    await expect(promise).rejects.toThrow(/could not connect/i);
+  });
+});

@@ -54,9 +54,44 @@ declare global {
   }
 }
 
+/**
+ * `ipcRenderer.invoke` rejects with its own framing wrapped around whatever
+ * main actually threw: `Error invoking remote method '<channel>': Error:
+ * <message>`. The ssh channels are not part of the `data.call` envelope (see
+ * `channels.ts` — deliberately, since that union is shared with the HTTP
+ * transport), so nothing else strips it, and a carefully written message like
+ * "host key for X has changed — refusing to connect" would otherwise reach
+ * the operator behind 50 characters of framework text.
+ */
+const IPC_INVOKE_PREFIX = /^Error invoking remote method '[^']*': (?:Error: )?/;
+
+function cleanIpcError(e: unknown): Error {
+  const message = e instanceof Error ? e.message : String(e);
+  return new Error(message.replace(IPC_INVOKE_PREFIX, ''));
+}
+
+function stripIpcFraming<A extends unknown[], R>(
+  fn: (...args: A) => Promise<R>,
+): (...args: A) => Promise<R> {
+  return (...args: A) => fn(...args).catch((e: unknown) => { throw cleanIpcError(e); });
+}
+
+/** Wraps every ssh method so its rejection carries only the message main wrote. */
+function wrapSsh(ssh: NonNullable<RowanBridge['ssh']>): NonNullable<RowanBridge['ssh']> {
+  return {
+    list: stripIpcFraming(ssh.list),
+    create: stripIpcFraming(ssh.create),
+    update: stripIpcFraming(ssh.update),
+    remove: stripIpcFraming(ssh.remove),
+    connect: stripIpcFraming(ssh.connect),
+  };
+}
+
 export function getBridge(): RowanBridge | null {
   if (typeof window === 'undefined') return null;
-  return window.rowan ?? null;
+  const raw = window.rowan;
+  if (!raw) return null;
+  return raw.ssh ? { ...raw, ssh: wrapSsh(raw.ssh) } : raw;
 }
 
 /** True only inside the desktop app. */

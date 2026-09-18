@@ -17,6 +17,10 @@ const api = {
     write: (sessionId: string, data: string): void => {
       ipcRenderer.send(CHANNELS.ptyWrite, sessionId, data);
     },
+    /** Reports bytes xterm has finished parsing, so main can unpause the shell. */
+    ack: (sessionId: string, bytes: number): void => {
+      ipcRenderer.send(CHANNELS.ptyAck, sessionId, bytes);
+    },
     resize: (sessionId: string, cols: number, rows: number): void => {
       ipcRenderer.send(CHANNELS.ptyResize, sessionId, cols, rows);
     },
@@ -92,6 +96,10 @@ const api = {
       return () => { ipcRenderer.removeListener(CHANNELS.shortcut, fn); };
     },
     pickFolder: (): Promise<string | null> => ipcRenderer.invoke(CHANNELS.pickFolder),
+    /** Terminal panes handle Ctrl+V/Ctrl+C themselves; xterm has no bindings for them. */
+    readClipboard: (): Promise<string> => ipcRenderer.invoke(CHANNELS.readClipboard),
+    writeClipboard: (text: string): Promise<void> =>
+      ipcRenderer.invoke(CHANNELS.writeClipboard, text),
     openInOS: (cwd: string): Promise<void> => ipcRenderer.invoke(CHANNELS.openInOS, cwd),
   },
 

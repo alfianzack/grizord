@@ -1,4 +1,6 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, safeStorage } from 'electron';
+import {
+  app, BrowserWindow, ipcMain, dialog, shell, protocol, net, safeStorage, clipboard,
+} from 'electron';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -11,6 +13,8 @@ import { PtyManager } from './pty-manager.js';
 import { CHANNELS, type DataOp } from './channels.js';
 import { statusFor } from './status.js';
 import { actionFor } from './shortcuts.js';
+import { SubscriptionRegistry } from './subscriptions.js';
+import { openPtyTrace } from './pty-trace.js';
 import { electronSecrets } from './secrets.js';
 import {
   ensureConnectionTable, listConnections, createConnection,
@@ -28,6 +32,20 @@ let win: BrowserWindow | null = null;
 
 /** Session directories, resolved by main. The renderer never supplies one. */
 const cwdBySession = new Map<string, string>();
+
+/**
+ * Every stream main holds open for a renderer, keyed by webContents and topic.
+ *
+ * A renderer resubscribes freely — panes remount on tab switches and resizes —
+ * and each resubscribe must REPLACE its predecessor. Letting them pile up sends
+ * each shell byte down the wire once per past mount, which is what turned
+ * terminal output into runs of repeated characters and starved the renderer of
+ * the time it needed to handle typing and the clipboard.
+ */
+const subs = new SubscriptionRegistry();
+
+/** Set only when GRIZORD_TRACE_PTY is on. See `pty-trace.ts`. */
+let trace: ReturnType<typeof openPtyTrace> = null;
 
 function defaultShell(): string {
   if (process.platform === 'win32') return process.env.COMSPEC || 'powershell.exe';
@@ -111,24 +129,30 @@ function registerIpc() {
   }
 
   ipcMain.handle(CHANNELS.subSummaries, (e) => {
-    if (!backend) return;
-    const send = (s: unknown) => {
-      if (!e.sender.isDestroyed()) e.sender.send(CHANNELS.summary, s);
-    };
-    // Snapshot first, then live — the same contract the SSE endpoint had, and
-    // the same reason: a dashboard opened while sessions are already parked must
-    // show their approve/deny controls immediately.
-    for (const s of backend.listSessions()) send(s);
-    backend.onSummary(send);
+    const b = backend;
+    if (!b) return;
+    subs.add(e.sender.id, 'summaries', () => {
+      const send = (s: unknown) => {
+        if (!e.sender.isDestroyed()) e.sender.send(CHANNELS.summary, s);
+      };
+      // Snapshot first, then live — the same contract the SSE endpoint had, and
+      // the same reason: a dashboard opened while sessions are already parked must
+      // show their approve/deny controls immediately.
+      for (const s of b.listSessions()) send(s);
+      return b.onSummary(send);
+    });
   });
 
   ipcMain.handle(CHANNELS.subSession, (e, sessionId: string) => {
-    if (!backend) return;
-    const send = (ev: unknown) => {
-      if (!e.sender.isDestroyed()) e.sender.send(CHANNELS.sessionEvent, sessionId, ev);
-    };
-    for (const ev of backend.eventsAfter(sessionId, 0)) send(ev);
-    backend.onSessionEvent(sessionId, send);
+    const b = backend;
+    if (!b) return;
+    subs.add(e.sender.id, `session:${sessionId}`, () => {
+      const send = (ev: unknown) => {
+        if (!e.sender.isDestroyed()) e.sender.send(CHANNELS.sessionEvent, sessionId, ev);
+      };
+      for (const ev of b.eventsAfter(sessionId, 0)) send(ev);
+      return b.onSessionEvent(sessionId, send);
+    });
   });
 
   // ---- terminals ----------------------------------------------------------
@@ -148,10 +172,19 @@ function registerIpc() {
   });
 
   ipcMain.on(CHANNELS.ptyWrite, (_e, id: string, data: string) => ptys?.write(id, data));
-  ipcMain.on(CHANNELS.ptyResize, (_e, id: string, c: number, r: number) => ptys?.resize(id, c, r));
-  ipcMain.handle(CHANNELS.ptyKill, (_e, id: string) => {
+  // The renderer reporting that xterm finished parsing that many bytes. Without
+  // it a shell out-running the terminal fills xterm's write buffer until it
+  // throws and the tile stops rendering for good.
+  ipcMain.on(CHANNELS.ptyAck, (_e, id: string, bytes: number) => ptys?.ack(id, bytes));
+  ipcMain.on(CHANNELS.ptyResize, (_e, id: string, c: number, r: number) => {
+    trace?.note(id, `resize -> ${c}x${r}`);
+    ptys?.resize(id, c, r);
+  });
+  ipcMain.handle(CHANNELS.ptyKill, (e, id: string) => {
     ptys?.kill(id);
     cwdBySession.delete(id);
+    // The tile is gone for good; nothing will resubscribe to release this.
+    subs.release(e.sender.id, `pty:${id}`);
   });
   ipcMain.handle(CHANNELS.ptyRestart, (_e, id: string) => { ptys?.restart(id); });
   ipcMain.handle(CHANNELS.ptyEnded, (_e, id: string) => { ptys?.markSessionEnded(id); });
@@ -180,12 +213,27 @@ function registerIpc() {
   });
 
   ipcMain.handle(CHANNELS.ptySubscribe, (e, sessionId: string) => {
-    if (!ptys) return;
-    const send = (channel: string, ...args: unknown[]) => {
-      if (!e.sender.isDestroyed()) e.sender.send(channel, ...args);
-    };
-    ptys.onData(sessionId, (chunk) => send(CHANNELS.ptyData, sessionId, chunk));
-    ptys.onExit(sessionId, (code) => send(CHANNELS.ptyExit, sessionId, code));
+    const p = ptys;
+    if (!p) return;
+    // Replaces this renderer's previous subscription to the same shell. The old
+    // one cannot be released from the renderer — its cleanup only drops its own
+    // ipcRenderer listener, which main never sees — so the release has to be
+    // driven from this side, on resubscribe.
+    const known = p.list().some((s) => s.sessionId === sessionId);
+    trace?.note(sessionId, `renderer subscribed (shell ${known ? 'known' : 'UNKNOWN'})`);
+    subs.add(e.sender.id, `pty:${sessionId}`, () => {
+      const send = (channel: string, ...args: unknown[]) => {
+        if (!e.sender.isDestroyed()) e.sender.send(channel, ...args);
+      };
+      let sent = 0;
+      const offData = p.onData(sessionId, (chunk) => {
+        sent += chunk.length;
+        send(CHANNELS.ptyData, sessionId, chunk);
+      });
+      trace?.note(sessionId, `replayed ${sent}B of scrollback to the renderer`);
+      const offExit = p.onExit(sessionId, (code) => send(CHANNELS.ptyExit, sessionId, code));
+      return () => { offData(); offExit(); };
+    });
   });
 
   // ---- app ----------------------------------------------------------------
@@ -195,6 +243,15 @@ function registerIpc() {
   });
   ipcMain.handle(CHANNELS.openInOS, async (_e, cwd: string) => {
     if (existsSync(cwd)) await shell.openPath(cwd);
+  });
+
+  // The clipboard lives in main because a terminal has to drive it by hand:
+  // xterm turns Ctrl+V into a 0x16 byte and cancels the keydown, so the
+  // browser's own paste never fires and there is nothing to fall back on.
+  ipcMain.handle(CHANNELS.readClipboard, () => clipboard.readText());
+  ipcMain.handle(CHANNELS.writeClipboard, (_e, text: string) => {
+    // Never blank the clipboard from a copy with nothing selected.
+    if (text) clipboard.writeText(text);
   });
 
   // ---- ssh connections -----------------------------------------------------
@@ -253,11 +310,20 @@ async function boot() {
   const recovered = backend.recover();
   console.log('[grizord] backend ready:', dbPath, '| recovered stale sessions:', recovered);
 
+  // Off unless GRIZORD_TRACE_PTY is set. Writes every byte every shell produces
+  // to a file next to the database — the only way to tell a stray control
+  // sequence from the damage it did by the time it reaches the screen.
+  trace = openPtyTrace(app.getPath('userData'));
+  if (trace) console.log('[grizord] PTY TRACE ON, writing to:', trace.path);
+
   ptys = new PtyManager({
     spawn: ({ shell: sh, cwd, cols, rows }) =>
       nodePty.spawn(sh, [], { name: 'xterm-color', cols, rows, cwd, env: process.env as never }),
     resolveCwd: (sessionId) => cwdBySession.get(sessionId) ?? null,
     shell: defaultShell(),
+    // Captured, not read through the mutable module binding: the callback
+    // outlives this scope and must not depend on `trace` still being set.
+    trace: ((t) => (t ? (id: string, chunk: string) => t.write(id, chunk) : undefined))(trace),
   });
 
   registerIpc();
@@ -290,6 +356,12 @@ async function boot() {
     win?.webContents.send(CHANNELS.shortcut, action);
   });
 
+  // The renderer goes away without unmounting its panes, so nothing on that side
+  // will ever release these. The id is captured now: reading it off a destroyed
+  // webContents throws.
+  const contentsId = win.webContents.id;
+  win.webContents.on('destroyed', () => subs.releaseOwner(contentsId));
+
   // Nothing remote is ever loaded, and no popups are opened.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e, url) => {
@@ -318,6 +390,7 @@ app.whenReady().then(boot).catch((err: unknown) => {
 });
 
 async function shutdown() {
+  subs.releaseAll();
   ptys?.disposeAll();
   await backend?.dispose();
   backend = null;

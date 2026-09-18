@@ -35,6 +35,13 @@ export interface SshStreamLike {
   write(data: string): void;
   setWindow(rows: number, cols: number, height?: number, width?: number): void;
   close(): void;
+  /**
+   * Node stream backpressure, which a ClientChannel has because it is a Duplex.
+   * Pausing stops us reading; the remote then blocks on its own channel window
+   * and nothing is dropped.
+   */
+  pause(): void;
+  resume(): void;
 }
 
 export interface SshTarget {
@@ -214,6 +221,10 @@ function wrap(client: SshClientLike, stream: SshStreamLike): PtyLike {
       stream.on('close', () => cb({ exitCode }));
     },
     write(data) { stream.write(data); },
+    // Node stream backpressure: pausing stops us reading, the remote blocks on
+    // its own window, and nothing is dropped.
+    pause() { stream.pause(); },
+    resume() { stream.resume(); },
     resize(cols, rows) { stream.setWindow(rows, cols); },
     kill() { try { stream.close(); } catch { /* already gone */ } client.end(); },
   };

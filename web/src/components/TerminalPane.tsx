@@ -3,6 +3,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { getBridge } from '@/lib/bridge';
 import { loadSchemeId, schemeById, subscribeScheme, xtermTheme } from '@/lib/schemes';
+import { terminalKeyAction } from '@/lib/terminal-keys';
+import { createFitter } from '@/lib/terminal-fit';
+
+/**
+ * xterm's own stylesheet. Not optional, and its absence throws no error.
+ *
+ * Without it the widget still runs, so this went unnoticed — but every layer
+ * xterm expects to overlap absolutely instead stacks in normal flow. The
+ * viewport takes up real height (a growing blank gap above the output), the
+ * screen loses `position: relative` so mouse coordinates map to rows further
+ * down than the one clicked (selections landing near the bottom), the
+ * accessibility tree renders a second visible copy of every row, and the four
+ * `.xterm-char-measure-element` spans become visible — each of which holds a
+ * character repeated 32 times, because that is how xterm measures glyph width.
+ * Those spans are the runs of `^^^^^^`, `>>>>>>`, `222222` and `ééééé` that
+ * appeared at the top of every tile.
+ */
+import '@xterm/xterm/css/xterm.css';
 
 /**
  * One xterm.js terminal bound to one session's shell.
@@ -55,12 +73,40 @@ export function TerminalPane({
       term.loadAddon(fit);
       term.open(host);
 
-      const applyFit = () => {
-        try {
-          fit.fit();
-          bridge.pty.resize(sessionId, term.cols, term.rows);
-        } catch { /* host not laid out yet */ }
-      };
+      /**
+       * Clipboard keys, handled before xterm sees them.
+       *
+       * xterm maps every Ctrl+A–Z to a C0 control byte and cancels the keydown,
+       * so Ctrl+V reached the shell as 0x16 (`^V`) and the browser's own paste
+       * never fired. Returning false stops xterm handling the key at all;
+       * preventDefault stops Chromium pasting into the hidden textarea as well,
+       * which would otherwise paste twice.
+       */
+      term.attachCustomKeyEventHandler((e) => {
+        const action = terminalKeyAction(e, term.hasSelection());
+        if (!action) return true;   // everything else, Ctrl+C included, goes to the shell
+        e.preventDefault();
+
+        if (action === 'paste') {
+          // term.paste, not pty.write: it wraps the text for bracketed-paste
+          // mode when the program asked for it, which is how Claude Code tells a
+          // pasted block from something typed a character at a time.
+          void bridge.app.readClipboard().then((text) => { if (text) term.paste(text); });
+        } else {
+          void bridge.app.writeClipboard(term.getSelection());
+          // Dropping the selection keeps the NEXT Ctrl+C a SIGINT. Leaving it up
+          // would quietly cost you the only way to stop a runaway command.
+          term.clearSelection();
+        }
+        return false;
+      });
+
+      // Holds the last size it reported, so a layout tick that changed nothing
+      // does not send the shell a redundant SIGWINCH.
+      const applyFit = createFitter(
+        host, term, fit,
+        (cols, rows) => bridge.pty.resize(sessionId, cols, rows),
+      );
 
       try {
         await bridge.pty.create(sessionId);
@@ -71,17 +117,33 @@ export function TerminalPane({
       }
       if (disposed) { term.dispose(); return; }
 
-      // subscribe() replays the scrollback first, so a remount is not blank.
-      unsubscribe = bridge.pty.subscribe(
-        sessionId,
-        (chunk) => term.write(chunk),
-        (code) => setExited(code),
-      );
-      term.onData((d) => bridge.pty.write(sessionId, d));
-
+      // Size FIRST, subscribe second, and never the other way round.
+      //
+      // subscribe() replays the scrollback synchronously so a remount is not
+      // blank — but that replay is raw TUI output: absolute cursor moves, scroll
+      // regions, erases, all written for the width the shell actually has. Into
+      // a terminal still at its 80x24 default it lands in the wrong places, and
+      // resizing afterwards only reflows the wreckage. That is what left a tile
+      // black, or with its prompt nowhere to be found, after a tab switch.
       applyFit();
       const ro = new ResizeObserver(applyFit);
       ro.observe(host);
+
+      // The ack is the load-bearing part, not a nicety.
+      //
+      // xterm queues writes and parses them asynchronously. A shell that
+      // out-runs the parser — a build on a remote server will — grows that queue
+      // until it passes 50MB, at which point xterm throws `write data
+      // discarded, use flow control to avoid losing data` and every later write
+      // throws too, so the tile stops rendering and sits black while the shell
+      // carries on. The callback fires once a chunk is parsed; main counts what
+      // is outstanding and pauses the shell until the terminal catches up.
+      unsubscribe = bridge.pty.subscribe(
+        sessionId,
+        (chunk) => term.write(chunk, () => bridge.pty.ack(sessionId, chunk.length)),
+        (code) => setExited(code),
+      );
+      term.onData((d) => bridge.pty.write(sessionId, d));
 
       // Restyle in place when the scheme changes — a terminal already on screen
       // must follow the picker, not wait for a new shell.

@@ -154,19 +154,40 @@ export default function HomePage() {
         </div>
       </div>
 
-      {active?.kind === 'agents' ? (
-        <AgentsTab summaries={summaries} />
-      ) : active?.kind === 'connections' ? (
-        <ConnectionsTab desktop={desktop} />
-      ) : (
-        <TerminalsTab
-          terminalIds={active?.terminalIds ?? []}
-          cwdById={cwdById}
-          desktop={desktop}
-          onOpen={() => void openTerminal(active?.promptForCwd ?? false)}
-          onClose={closeTerminal}
-        />
-      )}
+      {/*
+        Every tab that owns terminals stays mounted; the inactive ones are
+        hidden with CSS rather than torn down.
+
+        Rendering only the active tab unmounted its panes, and an unmounted pane
+        disposes its xterm — so coming back rebuilt the terminal and replayed the
+        scrollback into it. That replay is raw TUI output, written for the width
+        the shell actually has, and re-running it against a fresh grid is what
+        left a tile black or with its prompt nowhere to be found. Not unmounting
+        keeps the buffer, the scroll position and the selection intact, and
+        costs nothing but the hidden subtree.
+
+        An agents tab owns no terminals, so it can keep mounting on demand.
+      */}
+      {state.tabs.map((tab) => {
+        if (tab.kind === 'agents') return null;
+        return (
+          <div key={tab.id} hidden={tab.id !== state.activeId}>
+            {tab.kind === 'connections' ? (
+              <ConnectionsTab desktop={desktop} />
+            ) : (
+              <TerminalsTab
+                terminalIds={tab.terminalIds}
+                cwdById={cwdById}
+                desktop={desktop}
+                onOpen={() => void openTerminal(tab.promptForCwd)}
+                onClose={closeTerminal}
+              />
+            )}
+          </div>
+        );
+      })}
+
+      {active?.kind === 'agents' && <AgentsTab summaries={summaries} />}
     </div>
   );
 }

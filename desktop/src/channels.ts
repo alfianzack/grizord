@@ -10,6 +10,7 @@ export const CHANNELS = {
   ptyList: 'grizord:pty:list',
   ptyCreateTerminal: 'grizord:pty:createTerminal',
   ptySubscribe: 'grizord:pty:subscribe',
+  ptyAck: 'grizord:pty:ack',
   ptyData: 'grizord:pty:data',
   ptyExit: 'grizord:pty:exit',
   // data — replaces the HTTP API inside the desktop app
@@ -22,6 +23,8 @@ export const CHANNELS = {
   shortcut: 'grizord:app:shortcut',
   // app
   pickFolder: 'grizord:app:pickFolder',
+  readClipboard: 'grizord:app:readClipboard',
+  writeClipboard: 'grizord:app:writeClipboard',
   openInOS: 'grizord:app:openInOS',
   // ssh connections — desktop only, deliberately NOT part of DataOp, which is
   // shared with the HTTP transport the browser build uses.

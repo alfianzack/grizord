@@ -29,11 +29,32 @@ export interface GridItem {
   onRestart?: (() => void) | null;
 }
 
+/**
+ * Two columns at most, then keep stacking downwards.
+ *
+ * A third column does not fit a terminal anyone can read — an 80-column shell
+ * needs the width, and past two tiles across you are reading wrapped fragments
+ * of a path instead of output. Extra tiles go onto new rows and the page
+ * scrolls, which costs a scroll but keeps every tile legible.
+ */
 function columnsFor(n: number): string {
-  if (n <= 1) return 'grid-cols-1';
-  if (n <= 4) return 'grid-cols-2';
-  return 'grid-cols-3';
+  return n <= 1 ? 'grid-cols-1' : 'grid-cols-2';
 }
+
+/** Big mode fills the window below the tab bar and the grid's own header. */
+const BIG_HEIGHT = 'calc(100vh - 9rem)';
+
+/** The sidebar column. Wide enough that a prompt and a path do not wrap to bits. */
+const SIDEBAR_WIDTH = '24rem';
+
+/**
+ * How short a sidebar tile may get before the column scrolls instead.
+ *
+ * Without a floor the tiles just divide the window between them, so the sixth
+ * one is a few lines tall and useless. Past that point scrolling is the honest
+ * answer.
+ */
+const SIDEBAR_TILE_MIN = '15rem';
 
 export function TerminalGrid({
   items, onClose, footer,
@@ -60,11 +81,15 @@ export function TerminalGrid({
 
   const sidebarCount = focused ? items.length - 1 : 0;
 
+  // The grid itself is the scroll container. The sidebar cannot be wrapped in
+  // one of its own: moving those tiles under a new parent would unmount them,
+  // and an unmounted pane takes its xterm with it.
   const containerStyle: CSSProperties | undefined = focused
     ? {
-        gridTemplateColumns: '1fr 18rem',
-        gridTemplateRows: `repeat(${Math.max(sidebarCount, 1)}, minmax(9rem, 1fr))`,
-        height: 'calc(100vh - 9rem)',
+        gridTemplateColumns: `1fr ${SIDEBAR_WIDTH}`,
+        gridTemplateRows: `repeat(${Math.max(sidebarCount, 1)}, minmax(${SIDEBAR_TILE_MIN}, 1fr))`,
+        height: BIG_HEIGHT,
+        overflowY: 'auto',
       }
     : undefined;
 
@@ -78,7 +103,19 @@ export function TerminalGrid({
 
         const tileStyle: CSSProperties | undefined = focused
           ? isBig
-            ? { gridColumn: 1, gridRow: '1 / -1', minHeight: 0 }
+            ? {
+                gridColumn: 1,
+                gridRow: '1 / -1',
+                // Its grid area covers every sidebar row, so once the sidebar is
+                // taller than the window the area is too — and stretching to fill
+                // it would scroll the big terminal off the top along with the
+                // column. Sticky at its own height keeps it put instead.
+                position: 'sticky',
+                top: 0,
+                alignSelf: 'start',
+                height: BIG_HEIGHT,
+                minHeight: 0,
+              }
             : { gridColumn: 2, minHeight: 0 }
           : undefined;
 

@@ -12,6 +12,8 @@ export interface GrizordBridge {
   pty: {
     create(sessionId: string): Promise<void>;
     write(sessionId: string, data: string): void;
+    /** Reports bytes xterm has parsed, so main can unpause a throttled shell. */
+    ack(sessionId: string, bytes: number): void;
     resize(sessionId: string, cols: number, rows: number): void;
     kill(sessionId: string): Promise<void>;
     restart(sessionId: string): Promise<void>;
@@ -37,6 +39,9 @@ export interface GrizordBridge {
     onShortcut(cb: (action: 'new-terminal' | 'new-tab') => void): () => void;
     pickFolder(): Promise<string | null>;
     openInOS(cwd: string): Promise<void>;
+    /** Terminal panes drive the clipboard by hand — xterm has no bindings for it. */
+    readClipboard(): Promise<string>;
+    writeClipboard(text: string): Promise<void>;
   };
   /** Present only in the desktop app; the browser build has no SSH. */
   ssh?: {

@@ -13,11 +13,30 @@ vi.mock('@/lib/useDashboardStream', () => ({
 
 // xterm touches the DOM in ways jsdom does not model; the pane is covered
 // separately by the PtyManager tests in the desktop workspace.
+const paneMounts: string[] = [];
+const paneUnmounts: string[] = [];
+
 vi.mock('@/components/TerminalPane', () => ({
-  TerminalPane: ({ sessionId }: { sessionId: string }) => (
-    <div data-testid="terminal-pane">{sessionId}</div>
-  ),
+  TerminalPane: ({ sessionId }: { sessionId: string }) => {
+    const { useEffect } = require('react') as typeof import('react');
+    useEffect(() => {
+      paneMounts.push(sessionId);
+      return () => { paneUnmounts.push(sessionId); };
+    }, [sessionId]);
+    return <div data-testid="terminal-pane">{sessionId}</div>;
+  },
 }));
+
+/**
+ * Panes of inactive tabs stay mounted and are hidden with CSS, so presence in
+ * the document no longer means "on screen". These assertions are about what the
+ * operator can see.
+ */
+function visiblePaneIds(): string[] {
+  return screen.queryAllByTestId('terminal-pane')
+    .filter((el) => !el.closest('[hidden]'))
+    .map((el) => el.textContent ?? '');
+}
 
 import HomePage from '@/app/page';
 
@@ -50,6 +69,8 @@ const reopenConnectionTab = () => screen.findByRole('button', { name: /reopen.*c
 beforeEach(() => {
   summaries.length = 0;
   shortcutHandlers.length = 0;
+  paneMounts.length = 0;
+  paneUnmounts.length = 0;
   localStorage.clear();
   bridge.pty.list.mockResolvedValue([]);
   bridge.pty.createTerminal.mockResolvedValue({ terminalId: 'term:1', cwd: 'C:/proj/api' });
@@ -120,11 +141,11 @@ describe('HomePage', () => {
       { sessionId: 'ssh:1', state: 'live', cwd: '', isTerminal: true, kind: 'ssh' },
     ]);
     render(<HomePage />);
+    // The remote shell belongs to the Connection tab. That tab stays mounted so
+    // its pane is not torn down, but it must not be on screen from here.
     await waitFor(() => {
-      expect(screen.getByTestId('terminal-pane')).toHaveTextContent('term:9');
+      expect(visiblePaneIds()).toEqual(['term:9']);
     });
-    // The remote shell belongs to the Connection tab; it must not show up here.
-    expect(screen.getAllByTestId('terminal-pane')).toHaveLength(1);
   });
 
   it('hides the New terminal action outside the desktop app', async () => {
@@ -183,8 +204,8 @@ describe('HomePage', () => {
     // A second tab starts empty — the first tab's terminals stay with it.
     await userEvent.click(screen.getByRole('button', { name: /new tab/i }));
     await waitFor(() => {
-      expect(screen.queryByText('one')).not.toBeInTheDocument();
-      expect(screen.queryByText('two')).not.toBeInTheDocument();
+      expect(screen.getByText('one')).not.toBeVisible();
+      expect(screen.getByText('two')).not.toBeVisible();
     });
 
     // Back to the first tab: both are still there.
@@ -192,6 +213,52 @@ describe('HomePage', () => {
     await waitFor(() => {
       expect(screen.getByText('one')).toBeInTheDocument();
       expect(screen.getByText('two')).toBeInTheDocument();
+    });
+  });
+
+  /**
+   * The regression behind a tile coming back black.
+   *
+   * Switching tabs used to unmount the inactive tab, which disposed every xterm
+   * in it. Coming back rebuilt the terminal and replayed the scrollback into it
+   * — raw TUI bytes, absolute cursor moves and all, re-run against a fresh grid.
+   * The tile came back black, or without a prompt. Keeping the pane mounted is
+   * the fix, so a pane must never unmount on a tab switch.
+   */
+  it('never unmounts a terminal when the operator switches tabs and comes back', async () => {
+    bridge.pty.createTerminal.mockResolvedValueOnce({ terminalId: 'term:a', cwd: 'C:/proj/one' });
+
+    render(<HomePage />);
+    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
+    await screen.findByText('one');
+    paneUnmounts.length = 0;
+    const mountedOnce = [...paneMounts];
+
+    // Agent -> Connection -> Agent, the round trip that left the tile black.
+    await userEvent.click(screen.getByRole('button', { name: /^Connection/ }));
+    await waitFor(() => expect(screen.getByText('one')).not.toBeVisible());
+    await userEvent.click(screen.getByRole('button', { name: /^Agent/ }));
+    await waitFor(() => expect(screen.getByText('one')).toBeVisible());
+
+    // Still the same xterm it was before the trip: never torn down, never
+    // rebuilt from a replay.
+    expect(paneUnmounts).toEqual([]);
+    expect(paneMounts).toEqual(mountedOnce);
+  });
+
+  it('keeps the panes of a hidden tab in the document so they are not rebuilt', async () => {
+    bridge.pty.createTerminal.mockResolvedValueOnce({ terminalId: 'term:a', cwd: 'C:/proj/one' });
+
+    render(<HomePage />);
+    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
+    await screen.findByText('one');
+
+    await userEvent.click(screen.getByRole('button', { name: /^Connection/ }));
+
+    // Present but not on screen — the distinction the whole fix rests on.
+    await waitFor(() => {
+      expect(screen.getByTestId('terminal-pane')).toBeInTheDocument();
+      expect(visiblePaneIds()).toEqual([]);
     });
   });
 

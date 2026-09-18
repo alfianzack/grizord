@@ -52,6 +52,7 @@ class FakeStream implements SshStreamLike {
   written: string[] = [];
   window: { rows: number; cols: number } | null = null;
   closed = false;
+  paused = false;
   #data: ((c: Buffer | string) => void)[] = [];
   #close: (() => void)[] = [];
   #exit: ((code: number | null, signal?: string) => void)[] = [];
@@ -65,6 +66,8 @@ class FakeStream implements SshStreamLike {
   write(d: string) { this.written.push(d); }
   setWindow(rows: number, cols: number) { this.window = { rows, cols }; }
   close() { this.closed = true; }
+  pause() { this.paused = true; }
+  resume() { this.paused = false; }
 
   emit(d: string) { for (const cb of this.#data) cb(Buffer.from(d, 'utf8')); }
   /** Simulate the remote command exiting normally, as ssh2 does — before the channel closes. */
@@ -239,6 +242,13 @@ describe('connectSsh session', () => {
 
     pty.resize(120, 40);
     expect(client.stream.window).toEqual({ rows: 40, cols: 120 });
+
+    // Backpressure reaches the channel. Without it a remote build out-runs
+    // xterm's parser, which throws past 50MB queued and stops rendering.
+    pty.pause?.();
+    expect(client.stream.paused).toBe(true);
+    pty.resume?.();
+    expect(client.stream.paused).toBe(false);
 
     pty.kill();
     expect(client.ended).toBe(true);

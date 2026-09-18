@@ -12,6 +12,12 @@ export interface PtyLike {
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(): void;
+  /**
+   * Backpressure. Optional because not every PtyLike can do it — but both real
+   * ones can: node-pty and an ssh2 channel are Node streams underneath.
+   */
+  pause?(): void;
+  resume?(): void;
 }
 
 export interface SpawnArgs {
@@ -44,6 +50,15 @@ export interface PtyManagerDeps {
   shell: string;
   maxShells?: number;
   scrollbackBytes?: number;
+  /** Unacknowledged bytes at which a shell is paused. */
+  highWaterBytes?: number;
+  /** ...and the level it has to fall back to before it is resumed. */
+  lowWaterBytes?: number;
+  /**
+   * Diagnostic tap on everything a shell produces, before anything interprets
+   * it. Off in normal use; see `pty-trace.ts`.
+   */
+  trace?: (sessionId: string, chunk: string) => void;
 }
 
 interface LiveShell {
@@ -61,21 +76,37 @@ interface LiveShell {
   scrollback: string;
   dataSubs: Set<(d: string) => void>;
   exitSubs: Set<(code: number) => void>;
+  /** Bytes sent to the renderer that it has not reported parsing yet. */
+  unacked: number;
+  paused: boolean;
 }
 
 const DEFAULT_MAX_SHELLS = 12;
 const DEFAULT_SCROLLBACK = 200_000;
+
+/**
+ * xterm queues writes and parses them asynchronously; past 50MB unparsed it
+ * throws and stops rendering for good. These keep the amount in flight two
+ * orders of magnitude below that, with enough of a gap between them that a
+ * busy shell is not paused and resumed on every chunk.
+ */
+const DEFAULT_HIGH_WATER = 1_000_000;
+const DEFAULT_LOW_WATER = 250_000;
 
 export class PtyManager {
   #shells = new Map<string, LiveShell>();
   #deps: PtyManagerDeps;
   #maxShells: number;
   #scrollbackBytes: number;
+  #highWater: number;
+  #lowWater: number;
 
   constructor(deps: PtyManagerDeps) {
     this.#deps = deps;
     this.#maxShells = deps.maxShells ?? DEFAULT_MAX_SHELLS;
     this.#scrollbackBytes = deps.scrollbackBytes ?? DEFAULT_SCROLLBACK;
+    this.#highWater = deps.highWaterBytes ?? DEFAULT_HIGH_WATER;
+    this.#lowWater = deps.lowWaterBytes ?? DEFAULT_LOW_WATER;
   }
 
   /**
@@ -147,7 +178,35 @@ export class PtyManager {
     if (!s) return () => {};
     if (s.scrollback) cb(s.scrollback);
     s.dataSubs.add(cb);
-    return () => { s.dataSubs.delete(cb); };
+    return () => {
+      s.dataSubs.delete(cb);
+      // Nothing is in flight to a tile that is gone. Carrying the debt over
+      // would throttle — or permanently pause — the next tile to open on it.
+      if (!s.dataSubs.size) {
+        s.unacked = 0;
+        this.#resume(s);
+      }
+    };
+  }
+
+  /**
+   * The renderer reporting that xterm has finished parsing that many bytes.
+   *
+   * This is the half of flow control main cannot infer: delivery over IPC says
+   * nothing about whether the terminal has caught up, and it is the terminal
+   * falling behind that matters.
+   */
+  ack(sessionId: string, bytes: number): void {
+    const s = this.#shells.get(sessionId);
+    if (!s) return;
+    s.unacked = Math.max(0, s.unacked - bytes);
+    if (s.paused && s.unacked <= this.#lowWater) this.#resume(s);
+  }
+
+  #resume(s: LiveShell): void {
+    if (!s.paused) return;
+    s.paused = false;
+    try { s.pty.resume?.(); } catch { /* already gone */ }
   }
 
   onExit(sessionId: string, cb: (code: number) => void): () => void {
@@ -216,15 +275,33 @@ export class PtyManager {
       scrollback: '',
       dataSubs: new Set(),
       exitSubs: new Set(),
+      unacked: 0,
+      paused: false,
     };
     this.#shells.set(args.sessionId, shell);
 
     args.pty.onData((d) => {
+      // First, before the ring truncates it or a subscriber transforms it: the
+      // trace has to show what the shell sent, not what survived the plumbing.
+      this.#deps.trace?.(args.sessionId, d);
+
       // Bounded ring: a tile remounts on navigation, on resize, and twice under
       // React StrictMode. Without replayable history every remount looks dead.
       shell.scrollback = (shell.scrollback + d).slice(-this.#scrollbackBytes);
       for (const cb of shell.dataSubs) {
         try { cb(d); } catch { /* a bad subscriber must not break the shell */ }
+      }
+
+      // Only against a tile that is actually showing this shell. With none
+      // open the bytes go to the scrollback ring and nothing is in flight.
+      if (!shell.dataSubs.size) return;
+      shell.unacked += d.length;
+      if (!shell.paused && shell.unacked > this.#highWater) {
+        shell.paused = true;
+        // Pausing only stops us reading; the shell blocks on its own pipe and
+        // no output is lost, which is the whole point of doing it here rather
+        // than dropping chunks further down.
+        try { shell.pty.pause?.(); } catch { /* already gone */ }
       }
     });
 

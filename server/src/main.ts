@@ -5,14 +5,14 @@ import { Supervisor } from './supervisor.ts';
 import { createApp } from './app.ts';
 import { realQuery } from './sdk.ts';
 
-const db = openDb(process.env.ROWAN_DB ?? 'rowan.db');
+const db = openDb(process.env.GRIZORD_DB ?? 'grizord.db');
 const bus = new Bus();
 const supervisor = new Supervisor(db, bus, realQuery);
 
 const recovered = supervisor.recoverStaleSessions();
 if (recovered) console.log(`Marked ${recovered} stale session(s) as interrupted.`);
 
-// The SDK warns once if it thinks canUseTool is shadowed. Rowan never sets
+// The SDK warns once if it thinks canUseTool is shadowed. Grizord never sets
 // allowedTools, so this should not fire; log it loudly if it ever does.
 process.on('warning', (w: Error & { code?: string }) => {
   if (w.code === 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED') {
@@ -39,4 +39,4 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       });
   });
 }
-console.log(`Rowan backend listening on http://localhost:${port}`);
+console.log(`Grizord backend listening on http://localhost:${port}`);

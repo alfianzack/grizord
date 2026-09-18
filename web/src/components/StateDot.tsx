@@ -1,4 +1,4 @@
-import type { SessionState } from '@rowan/shared';
+import type { SessionState } from '@grizord/shared';
 import { stateGroup } from '@/lib/format';
 
 const COLOR = {

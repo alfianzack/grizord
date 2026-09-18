@@ -1,4 +1,4 @@
-import type { RowanEventType } from '@rowan/shared';
+import type { GrizordEventType } from '@grizord/shared';
 
 export interface SessionPatch {
   sdkSessionId?: string;
@@ -9,7 +9,7 @@ export interface SessionPatch {
 }
 
 export interface NormalizedEvent {
-  type: RowanEventType;
+  type: GrizordEventType;
   payload: Record<string, unknown>;
   activity?: string | null;
   patch?: SessionPatch;

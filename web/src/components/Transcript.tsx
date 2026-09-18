@@ -1,10 +1,10 @@
 'use client';
 
-import type { RowanEvent } from '@rowan/shared';
+import type { GrizordEvent } from '@grizord/shared';
 import { ToolCallCard } from './ToolCallCard';
 
-export function Transcript({ events, liveText }: { events: RowanEvent[]; liveText: string }) {
-  const resultFor = new Map<string, RowanEvent>();
+export function Transcript({ events, liveText }: { events: GrizordEvent[]; liveText: string }) {
+  const resultFor = new Map<string, GrizordEvent>();
   for (const e of events) {
     if (e.type === 'tool_result') resultFor.set(String(e.payload.toolUseId), e);
   }

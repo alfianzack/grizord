@@ -148,7 +148,7 @@ export default function HomePage() {
           >
             new agent session →
           </Link>
-          {/* Two independent settings: Rowan's colour, and the terminals' colour. */}
+          {/* Two independent settings: Grizord's colour, and the terminals' colour. */}
           <ThemeButton />
           <SchemePicker />
         </div>

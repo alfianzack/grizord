@@ -6,9 +6,9 @@
  * shells. Every caller must handle `null`.
  */
 
-import type { Connection, ConnectionInput } from '@rowan/shared';
+import type { Connection, ConnectionInput } from '@grizord/shared';
 
-export interface RowanBridge {
+export interface GrizordBridge {
   pty: {
     create(sessionId: string): Promise<void>;
     write(sessionId: string, data: string): void;
@@ -50,7 +50,7 @@ export interface RowanBridge {
 
 declare global {
   interface Window {
-    rowan?: RowanBridge;
+    grizord?: GrizordBridge;
   }
 }
 
@@ -77,7 +77,7 @@ function stripIpcFraming<A extends unknown[], R>(
 }
 
 /** Wraps every ssh method so its rejection carries only the message main wrote. */
-function wrapSsh(ssh: NonNullable<RowanBridge['ssh']>): NonNullable<RowanBridge['ssh']> {
+function wrapSsh(ssh: NonNullable<GrizordBridge['ssh']>): NonNullable<GrizordBridge['ssh']> {
   return {
     list: stripIpcFraming(ssh.list),
     create: stripIpcFraming(ssh.create),
@@ -87,9 +87,9 @@ function wrapSsh(ssh: NonNullable<RowanBridge['ssh']>): NonNullable<RowanBridge[
   };
 }
 
-export function getBridge(): RowanBridge | null {
+export function getBridge(): GrizordBridge | null {
   if (typeof window === 'undefined') return null;
-  const raw = window.rowan;
+  const raw = window.grizord;
   if (!raw) return null;
   return raw.ssh ? { ...raw, ssh: wrapSsh(raw.ssh) } : raw;
 }

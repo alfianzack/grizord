@@ -1,13 +1,13 @@
-# Rowan Desktop — a shell per session, tiled
+# Grizord Desktop — a shell per session, tiled
 
 **Date:** 2026-09-17
 **Status:** Implemented. Revised after building it — the process model in the
 first draft did not survive contact with Electron; see *Why not three processes*.
-**Builds on:** `2026-09-17-rowan-agent-monitoring-design.md` (backend + web UI, both shipped)
+**Builds on:** `2026-09-17-grizord-agent-monitoring-design.md` (backend + web UI, both shipped)
 
 ## Purpose
 
-Rowan began as two servers and a browser tab. This turns it into a desktop
+Grizord began as two servers and a browser tab. This turns it into a desktop
 application whose main screen is a **tiled grid of live sessions, each with a real
 shell open in that session's folder**.
 
@@ -20,7 +20,7 @@ terminal, is what makes supervising several agents practical.
 
 **In scope**
 
-- An Electron application that runs the supervisor itself, so Rowan is one
+- An Electron application that runs the supervisor itself, so Grizord is one
   double-click rather than two terminals and two ports.
 - A real PTY per session, in that session's working directory, that the operator
   can type into.
@@ -109,8 +109,8 @@ onto the same statuses the HTTP routes return.
 
 ### The database
 
-`app.getPath('userData')/rowan.db`. The development database at
-`server/rowan.db` is not migrated; the README notes how to copy it across.
+`app.getPath('userData')/grizord.db`. The development database at
+`server/grizord.db` is not migrated; the README notes how to copy it across.
 
 ## PTY manager
 
@@ -152,7 +152,7 @@ notice. A day of supervising agents otherwise accumulates dozens of idle
 Preload exposes exactly one object through `contextBridge`:
 
 ```ts
-window.rowan = {
+window.grizord = {
   pty: {
     create(sessionId: string): Promise<void>;
     write(sessionId: string, data: string): void;
@@ -218,7 +218,7 @@ a badge.
 Ordering matches the dashboard's: needs-attention first, then running, then idle.
 Focus follows click, with a keyboard shortcut to cycle tiles.
 
-**Browser degradation.** `window.rowan` is undefined outside Electron, so the grid
+**Browser degradation.** `window.grizord` is undefined outside Electron, so the grid
 renders activity strips with a short note instead of terminals, and the rest of
 the web UI is unaffected.
 
@@ -240,7 +240,7 @@ the web UI is unaffected.
   real processes.
 - IPC handlers are tested by calling them directly with a stub manager, including
   the rejection paths for unknown sessions and missing directories.
-- The grid page is tested in vitest against a stubbed `window.rowan`, including
+- The grid page is tested in vitest against a stubbed `window.grizord`, including
   the browser-degradation path where it is undefined.
 - One **manual** smoke test spawns a real shell, echoes, and asserts the output —
   kept out of the default run, like the backend's live smoke test.

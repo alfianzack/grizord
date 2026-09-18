@@ -1,12 +1,12 @@
 import type { Database } from 'better-sqlite3';
-import type { RowanEvent, RowanEventType } from '@rowan/shared';
+import type { GrizordEvent, GrizordEventType } from '@grizord/shared';
 
 export function appendEvent(
   db: Database,
   sessionId: string,
-  type: RowanEventType,
+  type: GrizordEventType,
   payload: Record<string, unknown>,
-): RowanEvent {
+): GrizordEvent {
   const row = db.prepare(
     'SELECT COALESCE(MAX(seq), 0) AS max FROM event WHERE session_id = ?',
   ).get(sessionId) as { max: number };
@@ -18,14 +18,14 @@ export function appendEvent(
   return { seq, ts, type, payload };
 }
 
-export function listEvents(db: Database, sessionId: string, afterSeq: number): RowanEvent[] {
+export function listEvents(db: Database, sessionId: string, afterSeq: number): GrizordEvent[] {
   const rows = db.prepare(
     'SELECT seq, ts, type, payload FROM event WHERE session_id = ? AND seq > ? ORDER BY seq',
   ).all(sessionId, afterSeq) as Array<{ seq: number; ts: number; type: string; payload: string }>;
   return rows.map((r) => ({
     seq: r.seq,
     ts: r.ts,
-    type: r.type as RowanEventType,
+    type: r.type as GrizordEventType,
     payload: JSON.parse(r.payload) as Record<string, unknown>,
   }));
 }

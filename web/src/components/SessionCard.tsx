@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import type { SessionSummary } from '@rowan/shared';
+import type { SessionSummary } from '@grizord/shared';
 import { StateDot } from './StateDot';
 import { PermissionCard } from './PermissionCard';
 import { QuestionCard } from './QuestionCard';

@@ -1,5 +1,5 @@
 import type { Database } from 'better-sqlite3';
-import type { PendingRequest, Session } from '@rowan/shared';
+import type { PendingRequest, Session } from '@grizord/shared';
 import { getAgent } from './db/agents.ts';
 import { createSession, getSession, patchSession, findStaleSessions } from './db/sessions.ts';
 import { appendEvent } from './db/events.ts';

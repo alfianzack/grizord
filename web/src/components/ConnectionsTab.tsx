@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { Connection } from '@rowan/shared';
+import type { Connection } from '@grizord/shared';
 import { getBridge } from '@/lib/bridge';
 import { TerminalGrid, type GridItem } from './TerminalGrid';
 import { ConnectionForm } from './ConnectionForm';

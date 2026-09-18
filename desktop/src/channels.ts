@@ -1,35 +1,35 @@
 /** Fixed IPC channel names, used only by main and preload. */
 export const CHANNELS = {
   // terminals
-  ptyCreate: 'rowan:pty:create',
-  ptyWrite: 'rowan:pty:write',
-  ptyResize: 'rowan:pty:resize',
-  ptyKill: 'rowan:pty:kill',
-  ptyRestart: 'rowan:pty:restart',
-  ptyEnded: 'rowan:pty:ended',
-  ptyList: 'rowan:pty:list',
-  ptyCreateTerminal: 'rowan:pty:createTerminal',
-  ptySubscribe: 'rowan:pty:subscribe',
-  ptyData: 'rowan:pty:data',
-  ptyExit: 'rowan:pty:exit',
+  ptyCreate: 'grizord:pty:create',
+  ptyWrite: 'grizord:pty:write',
+  ptyResize: 'grizord:pty:resize',
+  ptyKill: 'grizord:pty:kill',
+  ptyRestart: 'grizord:pty:restart',
+  ptyEnded: 'grizord:pty:ended',
+  ptyList: 'grizord:pty:list',
+  ptyCreateTerminal: 'grizord:pty:createTerminal',
+  ptySubscribe: 'grizord:pty:subscribe',
+  ptyData: 'grizord:pty:data',
+  ptyExit: 'grizord:pty:exit',
   // data — replaces the HTTP API inside the desktop app
-  call: 'rowan:data:call',
-  subSummaries: 'rowan:data:subSummaries',
-  subSession: 'rowan:data:subSession',
-  summary: 'rowan:data:summary',
-  sessionEvent: 'rowan:data:sessionEvent',
+  call: 'grizord:data:call',
+  subSummaries: 'grizord:data:subSummaries',
+  subSession: 'grizord:data:subSession',
+  summary: 'grizord:data:summary',
+  sessionEvent: 'grizord:data:sessionEvent',
   // keyboard
-  shortcut: 'rowan:app:shortcut',
+  shortcut: 'grizord:app:shortcut',
   // app
-  pickFolder: 'rowan:app:pickFolder',
-  openInOS: 'rowan:app:openInOS',
+  pickFolder: 'grizord:app:pickFolder',
+  openInOS: 'grizord:app:openInOS',
   // ssh connections — desktop only, deliberately NOT part of DataOp, which is
   // shared with the HTTP transport the browser build uses.
-  sshList: 'rowan:ssh:list',
-  sshCreate: 'rowan:ssh:create',
-  sshUpdate: 'rowan:ssh:update',
-  sshDelete: 'rowan:ssh:delete',
-  sshConnect: 'rowan:ssh:connect',
+  sshList: 'grizord:ssh:list',
+  sshCreate: 'grizord:ssh:create',
+  sshUpdate: 'grizord:ssh:update',
+  sshDelete: 'grizord:ssh:delete',
+  sshConnect: 'grizord:ssh:connect',
 } as const;
 
 /** Every data operation the renderer may invoke. A closed set, by design. */

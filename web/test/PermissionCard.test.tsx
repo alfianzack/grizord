@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PermissionCard } from '@/components/PermissionCard';
-import type { PendingRequest } from '@rowan/shared';
+import type { PendingRequest } from '@grizord/shared';
 
 const req: PendingRequest = {
   requestId: 'req-7', kind: 'permission', toolName: 'Bash',

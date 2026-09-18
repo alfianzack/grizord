@@ -4,7 +4,7 @@
  * Terminal colour schemes, in the shape Windows Terminal uses: sixteen ANSI
  * colours plus background, foreground and cursor.
  *
- * Deliberately separate from the Rowan theme — changing the app's colour never
+ * Deliberately separate from the Grizord theme — changing the app's colour never
  * touches what a shell looks like, and vice versa.
  */
 
@@ -80,7 +80,7 @@ export const SCHEMES: TerminalScheme[] = [
   },
 ];
 
-export const SCHEME_KEY = 'rowan.terminalScheme.v1';
+export const SCHEME_KEY = 'grizord.terminalScheme.v1';
 export const DEFAULT_SCHEME_ID = 'campbell';
 
 export function schemeById(id: string): TerminalScheme {

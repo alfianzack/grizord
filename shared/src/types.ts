@@ -11,7 +11,7 @@ export type PermissionMode = 'default' | 'plan';
 
 export type SessionOrigin = 'new' | 'resumed' | 'forked';
 
-export type RowanEventType =
+export type GrizordEventType =
   | 'assistant_text'
   | 'tool_use'
   | 'tool_result'
@@ -28,10 +28,10 @@ export type RowanEventType =
    */
   | 'stream_event';
 
-export interface RowanEvent {
+export interface GrizordEvent {
   seq: number;
   ts: number;
-  type: RowanEventType;
+  type: GrizordEventType;
   payload: Record<string, unknown>;
 }
 

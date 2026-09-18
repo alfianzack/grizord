@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Bus } from '../src/bus.ts';
-import type { RowanEvent, SessionSummary } from '@rowan/shared';
+import type { GrizordEvent, SessionSummary } from '@grizord/shared';
 
-const event: RowanEvent = { seq: 1, ts: 0, type: 'assistant_text', payload: { text: 'hi' } };
+const event: GrizordEvent = { seq: 1, ts: 0, type: 'assistant_text', payload: { text: 'hi' } };
 
 describe('Bus', () => {
   it('delivers events only to subscribers of that session', () => {

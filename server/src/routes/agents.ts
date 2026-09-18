@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { Database } from 'better-sqlite3';
-import type { NewAgent } from '@rowan/shared';
+import type { NewAgent } from '@grizord/shared';
 import { createAgent, listAgents, getAgent, updateAgent, deleteAgent } from '../db/agents.ts';
 
 const ALLOWED_MODES = ['default', 'plan'];

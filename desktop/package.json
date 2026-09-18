@@ -1,5 +1,5 @@
 {
-  "name": "@rowan/desktop",
+  "name": "@grizord/desktop",
   "version": "0.1.0",
   "private": true,
   "main": "dist/main.mjs",
@@ -17,7 +17,7 @@
     "ssh2": "^1.17.0"
   },
   "devDependencies": {
-    "@rowan/shared": "*",
+    "@grizord/shared": "*",
     "@types/node": "^24.0.0",
     "@types/ssh2": "^1.15.6",
     "electron": "33.4.11",
@@ -26,11 +26,11 @@
     "typescript": "^5.6.0",
     "vitest": "^3.0.0"
   },
-  "description": "Rowan — terminals and Claude agent sessions",
+  "description": "Grizord — terminals and Claude agent sessions",
   "author": "fahmi",
   "build": {
-    "appId": "com.suryasoft.rowan",
-    "productName": "Rowan",
+    "appId": "com.suryasoft.grizord",
+    "productName": "Grizord",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -56,7 +56,7 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Rowan"
+      "shortcutName": "Grizord"
     },
     "electronVersion": "33.4.11",
     "npmRebuild": false

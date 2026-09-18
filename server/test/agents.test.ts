@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import type { Database } from 'better-sqlite3';
 import { openDb } from '../src/db/index.ts';
 import { createAgent, listAgents, getAgent, updateAgent, deleteAgent } from '../src/db/agents.ts';
-import type { NewAgent } from '@rowan/shared';
+import type { NewAgent } from '@grizord/shared';
 
 const input: NewAgent = {
   name: 'test-fixer',

@@ -2,9 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Transcript } from '@/components/Transcript';
-import type { RowanEvent } from '@rowan/shared';
+import type { GrizordEvent } from '@grizord/shared';
 
-const ev = (seq: number, type: RowanEvent['type'], payload: Record<string, unknown>): RowanEvent =>
+const ev = (seq: number, type: GrizordEvent['type'], payload: Record<string, unknown>): GrizordEvent =>
   ({ seq, ts: 0, type, payload });
 
 describe('Transcript', () => {

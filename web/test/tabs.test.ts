@@ -100,8 +100,8 @@ describe('activateTab and renameTab', () => {
 
   it('renames a tab', () => {
     let s = initialState();
-    s = renameTab(s, s.tabs[0].id, 'rowan repo');
-    expect(s.tabs[0].title).toBe('rowan repo');
+    s = renameTab(s, s.tabs[0].id, 'grizord repo');
+    expect(s.tabs[0].title).toBe('grizord repo');
   });
 
   it('ignores an empty rename rather than leaving a nameless tab', () => {

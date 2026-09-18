@@ -112,6 +112,6 @@ const api = {
   },
 };
 
-contextBridge.exposeInMainWorld('rowan', api);
+contextBridge.exposeInMainWorld('grizord', api);
 
-export type RowanBridge = typeof api;
+export type GrizordBridge = typeof api;

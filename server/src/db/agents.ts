@@ -1,6 +1,6 @@
 import type { Database } from 'better-sqlite3';
 import { ulid } from 'ulid';
-import type { Agent, NewAgent } from '@rowan/shared';
+import type { Agent, NewAgent } from '@grizord/shared';
 
 interface Row {
   id: string;

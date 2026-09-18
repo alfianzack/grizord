@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Rowan's own colour, independent of the terminal colour schemes.
+ * Grizord's own colour, independent of the terminal colour schemes.
  *
  * Each theme carries its own ON-PAGE text colours. The page background can be
  * dark or bright depending on the theme, so a single hardcoded ink colour was
@@ -64,7 +64,7 @@ export const THEMES: Theme[] = [
   },
 ];
 
-export const THEME_KEY = 'rowan.theme.v1';
+export const THEME_KEY = 'grizord.theme.v1';
 export const DEFAULT_THEME_ID = 'navy';
 
 export function themeById(id: string): Theme {

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import type { SessionSummary } from '@rowan/shared';
+import type { SessionSummary } from '@grizord/shared';
 import { SessionCard } from './SessionCard';
 import { api, ApiError } from '@/lib/api';
 import { GROUP_ORDER, GROUP_TITLE, stateGroup, type StateGroup } from '@/lib/format';

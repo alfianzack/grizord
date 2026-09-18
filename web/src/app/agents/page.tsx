@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Agent, NewAgent } from '@rowan/shared';
+import type { Agent, NewAgent } from '@grizord/shared';
 import { api, ApiError } from '@/lib/api';
 import { AgentForm } from '@/components/AgentForm';
 

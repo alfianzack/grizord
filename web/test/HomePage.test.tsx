@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { SessionSummary } from '@rowan/shared';
+import type { SessionSummary } from '@grizord/shared';
 
 /** The home screen is the terminal grid. Agent sessions appear alongside. */
 
@@ -53,11 +53,11 @@ beforeEach(() => {
   localStorage.clear();
   bridge.pty.list.mockResolvedValue([]);
   bridge.pty.createTerminal.mockResolvedValue({ terminalId: 'term:1', cwd: 'C:/proj/api' });
-  vi.stubGlobal('window', Object.assign(window, { rowan: bridge }));
+  vi.stubGlobal('window', Object.assign(window, { grizord: bridge }));
 });
 
 afterEach(() => {
-  delete (window as { rowan?: unknown }).rowan;
+  delete (window as { grizord?: unknown }).grizord;
   vi.clearAllMocks();
 });
 
@@ -128,7 +128,7 @@ describe('HomePage', () => {
   });
 
   it('hides the New terminal action outside the desktop app', async () => {
-    delete (window as { rowan?: unknown }).rowan;
+    delete (window as { grizord?: unknown }).grizord;
     render(<HomePage />);
     await waitFor(() => {
       expect(screen.queryAllByRole('button', { name: /new terminal/i })).toHaveLength(0);

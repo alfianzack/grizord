@@ -1,6 +1,6 @@
-import type { RowanEvent, SessionSummary } from '@rowan/shared';
+import type { GrizordEvent, SessionSummary } from '@grizord/shared';
 
-type EventFn = (e: RowanEvent) => void;
+type EventFn = (e: GrizordEvent) => void;
 type SummaryFn = (s: SessionSummary) => void;
 
 export class Bus {
@@ -25,7 +25,7 @@ export class Bus {
     return () => { this.#summaries.delete(fn); };
   }
 
-  publishEvent(sessionId: string, event: RowanEvent): void {
+  publishEvent(sessionId: string, event: GrizordEvent): void {
     for (const fn of this.#events.get(sessionId) ?? []) {
       try { fn(event); } catch { /* a bad subscriber must not break the session */ }
     }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { PendingRequest } from '@rowan/shared';
+import type { PendingRequest } from '@grizord/shared';
 
 /**
  * Bash reads better as a command line; everything else as labelled fields.

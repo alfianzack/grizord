@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Connection } from '@rowan/shared';
+import type { Connection } from '@grizord/shared';
 
 vi.mock('@/components/TerminalPane', () => ({
   TerminalPane: ({ sessionId, onRestart }: { sessionId: string; onRestart?: (() => void) | null }) => (
@@ -47,7 +47,7 @@ beforeEach(() => {
   ssh.list.mockResolvedValue([saved]);
   ssh.connect.mockResolvedValue({ terminalId: 'ssh:1', label: 'root@10.0.0.5:22' });
   pty.list.mockResolvedValue([]);
-  (window as unknown as { rowan?: unknown }).rowan = { ssh, pty };
+  (window as unknown as { grizord?: unknown }).grizord = { ssh, pty };
 });
 
 describe('ConnectionsTab', () => {

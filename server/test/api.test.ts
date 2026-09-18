@@ -6,7 +6,7 @@ import { Bus } from '../src/bus.ts';
 import { Supervisor } from '../src/supervisor.ts';
 import { createApp } from '../src/app.ts';
 import { makeFakeQueryFn, type FakeQuery } from './fake-query.ts';
-import type { NewAgent } from '@rowan/shared';
+import type { NewAgent } from '@grizord/shared';
 
 const agentInput: NewAgent = {
   name: 'test-fixer', description: null, cwd: '/proj', systemPrompt: null,

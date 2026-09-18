@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { applyTheme, loadThemeId, nextThemeId, saveThemeId, themeById } from '@/lib/themes';
 
-/** Cycles Rowan's colour. Terminal colours are a separate setting. */
+/** Cycles Grizord's colour. Terminal colours are a separate setting. */
 export function ThemeButton() {
   const [themeId, setThemeId] = useState<string | null>(null);
 

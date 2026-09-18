@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { RowanEvent } from '@rowan/shared';
+import type { GrizordEvent } from '@grizord/shared';
 import { API_BASE } from './api';
 import { getBridge } from './bridge';
 
@@ -21,11 +21,11 @@ function deltaText(payload: Record<string, unknown>): string {
  * so it is accumulated into liveText and never pushed into events.
  */
 export function useSessionStream(sessionId: string): {
-  events: RowanEvent[];
+  events: GrizordEvent[];
   liveText: string;
   connected: boolean;
 } {
-  const [events, setEvents] = useState<RowanEvent[]>([]);
+  const [events, setEvents] = useState<GrizordEvent[]>([]);
   const [liveText, setLiveText] = useState('');
   const [connected, setConnected] = useState(false);
   const seen = useRef<Set<number>>(new Set());
@@ -39,7 +39,7 @@ export function useSessionStream(sessionId: string): {
     if (bridge) {
       setConnected(true);
       return bridge.data.onSessionEvent(sessionId, (raw) => {
-        const ev = raw as RowanEvent;
+        const ev = raw as GrizordEvent;
         if (ev.type === 'stream_event') {
           const text = deltaText(ev.payload);
           if (text) setLiveText((prev) => prev + text);
@@ -56,11 +56,11 @@ export function useSessionStream(sessionId: string): {
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
     es.onmessage = (e) => {
-      let ev: RowanEvent;
+      let ev: GrizordEvent;
       try {
-        ev = JSON.parse(e.data) as RowanEvent;
+        ev = JSON.parse(e.data) as GrizordEvent;
       } catch {
-        console.warn('rowan: dropping malformed SSE frame', e.data);
+        console.warn('grizord: dropping malformed SSE frame', e.data);
         return;
       }
 

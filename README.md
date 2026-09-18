@@ -1,4 +1,4 @@
-# Rowan
+# Grizord
 
 A local control room for Claude Agent SDK sessions. Start agent sessions, watch
 what they are doing right now across a dashboard, and approve or deny each tool
@@ -65,16 +65,16 @@ username, a host, a port and a password; clicking it opens a remote shell in the
 same grid as local terminals, with the same big mode.
 
 Passwords are encrypted with Windows DPAPI (Electron's `safeStorage`) before
-they reach `rowan.db`, and are unsealed only inside the main process — never
+they reach `grizord.db`, and are unsealed only inside the main process — never
 written back to disk, logged, or sent to the renderer, which sends a
 connection id and nothing else. The plaintext does outlive the connect
 attempt itself, though: `ssh2`'s `Client` keeps the config object it was
-given, password included, for as long as that client is open, and Rowan holds
+given, password included, for as long as that client is open, and Grizord holds
 the client open for the life of the remote shell so closing its tile can end
 it. That is inherent to the `ssh2` library, not something worth working
 around — the password still never leaves main's process memory.
 
-A connection is kept alive for you. Rowan asks the server for a sign of life
+A connection is kept alive for you. Grizord asks the server for a sign of life
 every 30 seconds, so a session you leave sitting is not closed by an idle timer
 on the server or on a firewall in between — there is no need for the usual
 trick of leaving `top` running in a spare shell. The same setting is how a
@@ -101,12 +101,12 @@ builds the UI and the main bundle, then runs electron-builder.
 
 Two outputs land in `desktop/release/`:
 
-- **`Rowan Setup <version>.exe`** — the installer  (NSIS): choose the install
+- **`Grizord Setup <version>.exe`** — the installer  (NSIS): choose the install
   directory, get a desktop shortcut.
-- **`win-unpacked/Rowan.exe`** — the same app, unpacked. Runs directly with no
+- **`win-unpacked/Grizord.exe`** — the same app, unpacked. Runs directly with no
   install, and is handy for checking a build before shipping it.
 
-The app stores its database in `%APPDATA%/Rowan`, separate from the development
+The app stores its database in `%APPDATA%/Grizord`, separate from the development
 one under `server/`.
 
 Two things the packaging depends on, both easy to break:
@@ -115,7 +115,7 @@ Two things the packaging depends on, both easy to break:
   `better-sqlite3` is swapped to the Electron binary by `scripts/abi.mjs` before
   packaging. Letting electron-builder rebuild from source fails — winpty's build
   script needs a toolchain that is not here — and is unnecessary.
-- **`@rowan/shared` is a devDependency, not a dependency.** It is types-only and
+- **`@grizord/shared` is a devDependency, not a dependency.** It is types-only and
   erased at build time; as a workspace link outside `desktop/` it cannot be
   packaged, and listing it as a runtime dependency breaks the build.
 
@@ -170,6 +170,6 @@ agent's permission mode is `default` or `plan`.
 
 ## Docs
 
-- Design: `docs/superpowers/specs/2026-09-17-rowan-agent-monitoring-design.md`
-- Backend plan: `docs/superpowers/plans/2026-09-17-rowan-backend-control-plane.md`
-- UI plan: `docs/superpowers/plans/2026-09-17-rowan-web-ui.md`
+- Design: `docs/superpowers/specs/2026-09-17-grizord-agent-monitoring-design.md`
+- Backend plan: `docs/superpowers/plans/2026-09-17-grizord-backend-control-plane.md`
+- UI plan: `docs/superpowers/plans/2026-09-17-grizord-web-ui.md`

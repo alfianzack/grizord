@@ -1,8 +1,8 @@
 import type { Database } from 'better-sqlite3';
 import { ulid } from 'ulid';
 import type {
-  Agent, PendingRequest, Question, RowanEvent, RowanEventType, SessionState, SessionSummary,
-} from '@rowan/shared';
+  Agent, PendingRequest, Question, GrizordEvent, GrizordEventType, SessionState, SessionSummary,
+} from '@grizord/shared';
 import { PushQueue } from './push-queue.ts';
 import { normalize } from './normalize.ts';
 import { appendEvent } from './db/events.ts';
@@ -86,7 +86,7 @@ export class LiveSession {
       // <cwd>/.claude/settings.json and .claude/settings.local.json, whose permissions.allow
       // entries feed the SAME allow-rule tier as allowedTools: a bare entry there resolves the
       // call before canUseTool is ever consulted, silently auto-approving that tool in every
-      // Rowan session. That voids the product's core value (see the spec's constraint 3), so
+      // Grizord session. That voids the product's core value (see the spec's constraint 3), so
       // filesystem settings are switched off entirely.
       // Documented tradeoff: [] also stops CLAUDE.md files from loading ("Must include
       // 'project' to load CLAUDE.md files"). Correct default here, because the spec ranks
@@ -323,12 +323,12 @@ export class LiveSession {
    * outside the durable sequence so the SSE layer never emits it as an id and a
    * reconnecting client's cursor stays correct.
    */
-  #publishEphemeral(type: RowanEventType, payload: Record<string, unknown>): void {
+  #publishEphemeral(type: GrizordEventType, payload: Record<string, unknown>): void {
     this.#deps.bus.publishEvent(this.sessionId, { seq: 0, ts: Date.now(), type, payload });
   }
 
-  #record(type: RowanEventType, payload: Record<string, unknown>): void {
-    const event: RowanEvent = appendEvent(this.#deps.db, this.sessionId, type, payload);
+  #record(type: GrizordEventType, payload: Record<string, unknown>): void {
+    const event: GrizordEvent = appendEvent(this.#deps.db, this.sessionId, type, payload);
     this.#deps.bus.publishEvent(this.sessionId, event);
     this.#publishSummary();
   }

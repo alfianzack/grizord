@@ -5,7 +5,7 @@ import type { PtyLike } from './pty-manager.ts';
 /**
  * An SSH shell channel, shaped like a local PTY.
  *
- * Rowan uses the ssh2 library rather than spawning the system `ssh.exe` for one
+ * Grizord uses the ssh2 library rather than spawning the system `ssh.exe` for one
  * reason: ssh.exe reads its password from its own console, so a saved password
  * could only ever be something you copy and paste. Here it is a real login.
  *

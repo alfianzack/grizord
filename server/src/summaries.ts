@@ -1,5 +1,5 @@
 import type { Database } from 'better-sqlite3';
-import type { SessionSummary } from '@rowan/shared';
+import type { SessionSummary } from '@grizord/shared';
 import { listSessionSummaries } from './db/sessions.ts';
 import type { Supervisor } from './supervisor.ts';
 

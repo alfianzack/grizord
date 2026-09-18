@@ -1,10 +1,10 @@
 import type {
-  Agent, NewAgent, RowanEvent, Session, SessionSummary,
-} from '@rowan/shared';
+  Agent, NewAgent, GrizordEvent, Session, SessionSummary,
+} from '@grizord/shared';
 import { getBridge } from './bridge';
 
 export const API_BASE =
-  process.env.NEXT_PUBLIC_ROWAN_API ?? 'http://localhost:8787';
+  process.env.NEXT_PUBLIC_GRIZORD_API ?? 'http://localhost:8787';
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
@@ -64,7 +64,7 @@ export const api = {
     call<SessionSummary[]>('listSessions', [], () => viaHttp('/api/sessions')),
 
   getSession: (id: string) =>
-    call<{ session: Session; events: RowanEvent[] }>('getSession', [id], () =>
+    call<{ session: Session; events: GrizordEvent[] }>('getSession', [id], () =>
       viaHttp(`/api/sessions/${id}`)),
 
   startSession: (input: {

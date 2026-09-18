@@ -1,4 +1,4 @@
-import type { SessionState } from '@rowan/shared';
+import type { SessionState } from '@grizord/shared';
 
 export function formatElapsed(fromMs: number, nowMs: number = Date.now()): string {
   const total = Math.max(0, Math.floor((nowMs - fromMs) / 1000));

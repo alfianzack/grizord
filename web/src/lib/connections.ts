@@ -1,6 +1,6 @@
 'use client';
 
-import type { Connection, ConnectionInput } from '@rowan/shared';
+import type { Connection, ConnectionInput } from '@grizord/shared';
 
 /**
  * The connection form's state, and the rules for turning it into an input.

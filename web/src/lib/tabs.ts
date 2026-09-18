@@ -31,9 +31,9 @@ export interface TabState {
   activeId: string;
 }
 
-export const TABS_KEY = 'rowan.tabs.v2';
+export const TABS_KEY = 'grizord.tabs.v2';
 /** The previous key. Read once to migrate, then left in place. */
-export const TABS_KEY_V1 = 'rowan.tabs.v1';
+export const TABS_KEY_V1 = 'grizord.tabs.v1';
 
 const FIRST_TITLE = 'Agent';
 const CONNECTIONS_TITLE = 'Connection';

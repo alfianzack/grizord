@@ -24,7 +24,7 @@ vi.mock('@/components/TerminalPane', () => ({
 import { TerminalsTab } from '@/components/TerminalsTab';
 
 const cwdById = {
-  't1': 'C:/proj/rowan',
+  't1': 'C:/proj/grizord',
   't2': 'C:/proj/api',
   't3': 'C:/proj/web',
 };
@@ -57,7 +57,7 @@ describe('TerminalsTab big mode', () => {
     renderTab();
     await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
 
-    expect(screen.getByRole('button', { name: 'small mode for rowan' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'small mode for grizord' })).toBeInTheDocument();
     // The other two keep offering big mode, so you can swap without leaving.
     expect(screen.getAllByRole('button', { name: /^big mode for/i })).toHaveLength(2);
   });
@@ -130,7 +130,7 @@ describe('TerminalsTab big mode', () => {
   it('falls back to the grid when the focused terminal is closed', async () => {
     const { rerender } = renderTab();
     await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
-    expect(screen.getByRole('button', { name: 'small mode for rowan' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'small mode for grizord' })).toBeInTheDocument();
 
     rerender(
       <TerminalsTab

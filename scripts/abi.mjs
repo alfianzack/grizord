@@ -31,7 +31,7 @@ try {
   // Saying so beats an EBUSY stack trace.
   if (err && typeof err === 'object' && err.code === 'EBUSY') {
     console.error(
-      'better-sqlite3 is locked by a running process. Close the Rowan desktop app and retry.',
+      'better-sqlite3 is locked by a running process. Close the Grizord desktop app and retry.',
     );
     process.exit(1);
   }

@@ -6,7 +6,7 @@ import {
   createSession, getSession, listSessionSummaries, patchSession, findStaleSessions,
 } from '../src/db/sessions.ts';
 import { appendEvent, listEvents } from '../src/db/events.ts';
-import type { NewAgent } from '@rowan/shared';
+import type { NewAgent } from '@grizord/shared';
 
 const agentInput: NewAgent = {
   name: 'test-fixer', description: null, cwd: '/proj', systemPrompt: null,

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QuestionCard } from '@/components/QuestionCard';
-import type { PendingRequest } from '@rowan/shared';
+import type { PendingRequest } from '@grizord/shared';
 
 function singleSelectReq(): PendingRequest {
   return {

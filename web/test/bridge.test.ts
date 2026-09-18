@@ -11,7 +11,7 @@ import { getBridge } from '@/lib/bridge';
  */
 describe('getBridge', () => {
   afterEach(() => {
-    delete (window as { rowan?: unknown }).rowan;
+    delete (window as { grizord?: unknown }).grizord;
   });
 
   it('returns null when there is no bridge', () => {
@@ -21,9 +21,9 @@ describe('getBridge', () => {
   it('strips Electron\'s "Error invoking remote method" framing from every ssh call', async () => {
     const written = 'host key for 10.0.0.5 has changed — refusing to connect';
     const framed = () => Promise.reject(
-      new Error(`Error invoking remote method 'rowan:ssh:connect': Error: ${written}`),
+      new Error(`Error invoking remote method 'grizord:ssh:connect': Error: ${written}`),
     );
-    (window as unknown as { rowan?: unknown }).rowan = {
+    (window as unknown as { grizord?: unknown }).grizord = {
       pty: {}, data: {}, app: {},
       ssh: {
         list: framed, create: framed, update: framed, remove: framed, connect: framed,
@@ -40,7 +40,7 @@ describe('getBridge', () => {
 
   it('leaves a message with no Electron framing alone', async () => {
     const plain = () => Promise.reject(new Error('authentication failed'));
-    (window as unknown as { rowan?: unknown }).rowan = {
+    (window as unknown as { grizord?: unknown }).grizord = {
       pty: {}, data: {}, app: {},
       ssh: { list: plain, create: plain, update: plain, remove: plain, connect: plain },
     };
@@ -49,7 +49,7 @@ describe('getBridge', () => {
   });
 
   it('does not touch pty or data, and tolerates a bridge with no ssh at all', () => {
-    (window as unknown as { rowan?: unknown }).rowan = { pty: {}, data: {}, app: {} };
+    (window as unknown as { grizord?: unknown }).grizord = { pty: {}, data: {}, app: {} };
     expect(getBridge()!.ssh).toBeUndefined();
   });
 });

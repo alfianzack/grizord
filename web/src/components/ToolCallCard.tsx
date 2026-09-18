@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { RowanEvent } from '@rowan/shared';
+import type { GrizordEvent } from '@grizord/shared';
 
 function summarize(input: Record<string, unknown>): string {
   for (const key of ['command', 'file_path', 'pattern', 'url']) {
@@ -17,7 +17,7 @@ function asText(content: unknown): string {
   return JSON.stringify(content, null, 2);
 }
 
-export function ToolCallCard({ use, result }: { use: RowanEvent; result?: RowanEvent }) {
+export function ToolCallCard({ use, result }: { use: GrizordEvent; result?: GrizordEvent }) {
   const [open, setOpen] = useState(false);
   const toolName = String(use.payload.toolName ?? '');
   const input = (use.payload.input ?? {}) as Record<string, unknown>;

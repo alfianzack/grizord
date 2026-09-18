@@ -9,8 +9,8 @@
  */
 import type { Database } from 'better-sqlite3';
 import type {
-  Agent, NewAgent, RowanEvent, Session, SessionSummary,
-} from '@rowan/shared';
+  Agent, NewAgent, GrizordEvent, Session, SessionSummary,
+} from '@grizord/shared';
 import { openDb } from '../../server/src/db/index.ts';
 import {
   createAgent, listAgents, getAgent, updateAgent, deleteAgent,
@@ -77,7 +77,7 @@ export class Backend {
     return summariesWithPending(this.db, this.supervisor);
   }
 
-  getSession(id: string): { session: Session; events: RowanEvent[] } {
+  getSession(id: string): { session: Session; events: GrizordEvent[] } {
     const session = getSession(this.db, id);
     if (!session) throw new Error('not found');
     return { session, events: listEvents(this.db, id, 0) };
@@ -127,12 +127,12 @@ export class Backend {
     return this.bus.onSummary(cb);
   }
 
-  onSessionEvent(sessionId: string, cb: (e: RowanEvent) => void): () => void {
+  onSessionEvent(sessionId: string, cb: (e: GrizordEvent) => void): () => void {
     return this.bus.onEvent(sessionId, cb);
   }
 
   /** Replay for a client attaching mid-session, matching the SSE `after` cursor. */
-  eventsAfter(sessionId: string, afterSeq: number): RowanEvent[] {
+  eventsAfter(sessionId: string, afterSeq: number): GrizordEvent[] {
     return listEvents(this.db, sessionId, afterSeq);
   }
 

@@ -7,7 +7,7 @@ import { listEvents } from '../src/db/events.ts';
 import { Bus } from '../src/bus.ts';
 import { LiveSession } from '../src/live-session.ts';
 import { makeFakeQueryFn, type FakeQuery } from './fake-query.ts';
-import type { Agent, NewAgent, PendingRequest } from '@rowan/shared';
+import type { Agent, NewAgent, PendingRequest } from '@grizord/shared';
 
 type CanUseTool = (
   toolName: string,

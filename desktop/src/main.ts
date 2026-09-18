@@ -18,7 +18,7 @@ import {
 } from './db/connections.js';
 import { connectSsh } from './ssh.js';
 import { connectConnection } from './ssh-service.js';
-import type { ConnectionInput } from '@rowan/shared';
+import type { ConnectionInput } from '@grizord/shared';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 
@@ -246,12 +246,12 @@ function registerIpc() {
 // ---------------------------------------------------------------- boot
 
 async function boot() {
-  console.log('[rowan] node-pty loaded:', typeof nodePty.spawn === 'function');
+  console.log('[grizord] node-pty loaded:', typeof nodePty.spawn === 'function');
 
-  const dbPath = join(app.getPath('userData'), 'rowan.db');
+  const dbPath = join(app.getPath('userData'), 'grizord.db');
   backend = new Backend(dbPath);
   const recovered = backend.recover();
-  console.log('[rowan] backend ready:', dbPath, '| recovered stale sessions:', recovered);
+  console.log('[grizord] backend ready:', dbPath, '| recovered stale sessions:', recovered);
 
   ptys = new PtyManager({
     spawn: ({ shell: sh, cwd, cols, rows }) =>
@@ -296,14 +296,14 @@ async function boot() {
     if (!url.startsWith('app://')) e.preventDefault();
   });
 
-  await win.loadURL('app://rowan/');
+  await win.loadURL('app://grizord/');
   win.show();
-  console.log('[rowan] window shown, ui root:', root);
+  console.log('[grizord] window shown, ui root:', root);
 }
 
-// Otherwise userData lands in AppData/Roaming/@rowan/desktop — the npm package
+// Otherwise userData lands in AppData/Roaming/@grizord/desktop — the npm package
 // name leaking into a path the operator sees. Must be set before the app is ready.
-app.setName('Rowan');
+app.setName('Grizord');
 
 // Must be declared before the app is ready.
 protocol.registerSchemesAsPrivileged([
@@ -312,8 +312,8 @@ protocol.registerSchemesAsPrivileged([
 
 app.whenReady().then(boot).catch((err: unknown) => {
   const detail = err instanceof Error ? (err.stack ?? err.message) : String(err);
-  console.error('[rowan] BOOT FAILED:', detail);
-  dialog.showErrorBox('Rowan failed to start', detail);
+  console.error('[grizord] BOOT FAILED:', detail);
+  dialog.showErrorBox('Grizord failed to start', detail);
   app.quit();
 });
 

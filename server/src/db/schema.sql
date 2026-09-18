@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS agent (
   model            TEXT NOT NULL,
   disallowed_tools TEXT NOT NULL,
   -- acceptEdits and bypassPermissions auto-approve tool calls, which would
-  -- suppress the permission cards Rowan exists for. NOTE: openDb uses CREATE
+  -- suppress the permission cards Grizord exists for. NOTE: openDb uses CREATE
   -- TABLE IF NOT EXISTS, so this only constrains newly created databases.
   permission_mode  TEXT NOT NULL CHECK (permission_mode IN ('default', 'plan')),
   max_turns        INTEGER,

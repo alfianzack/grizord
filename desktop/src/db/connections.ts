@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from 'better-sqlite3';
-import type { Connection, ConnectionInput } from '@rowan/shared';
+import type { Connection, ConnectionInput } from '@grizord/shared';
 import type { Secrets } from '../secrets.ts';
 
 /**

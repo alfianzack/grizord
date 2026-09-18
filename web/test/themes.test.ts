@@ -10,7 +10,7 @@ import {
 
 beforeEach(() => { localStorage.clear(); });
 
-describe('Rowan themes', () => {
+describe('Grizord themes', () => {
   it('ships five', () => {
     expect(THEMES).toHaveLength(5);
   });

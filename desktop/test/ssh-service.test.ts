@@ -32,7 +32,7 @@ let dir: string;
 let db: Db;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'grizord-sshsvc-'));
+  dir = mkdtempSync(join(tmpdir(), 'grid-agent-sshsvc-'));
   db = new Database(join(dir, 'test.db'));
   ensureConnectionTable(db);
 });
@@ -143,7 +143,7 @@ describe('connectConnection', () => {
   });
 
   it('fails with a readable message naming the connection when the stored password cannot be decrypted', async () => {
-    // secrets.open() throwing is expected and survivable — e.g. grizord.db copied
+    // secrets.open() throwing is expected and survivable — e.g. grid-agent.db copied
     // from another Windows account, which DPAPI refuses to decrypt. It must
     // surface as an actionable message, not a raw crash, and must not dial.
     const { deps, connect } = harness();

@@ -1,5 +1,5 @@
 {
-  "name": "@grizord/desktop",
+  "name": "@grid-agent/desktop",
   "version": "0.1.0",
   "private": true,
   "main": "dist/main.mjs",
@@ -17,7 +17,7 @@
     "ssh2": "^1.17.0"
   },
   "devDependencies": {
-    "@grizord/shared": "*",
+    "@grid-agent/shared": "*",
     "@types/node": "^24.0.0",
     "@types/ssh2": "^1.15.6",
     "electron": "33.4.11",
@@ -26,11 +26,11 @@
     "typescript": "^5.6.0",
     "vitest": "^3.0.0"
   },
-  "description": "Grizord — terminals and Claude agent sessions",
+  "description": "Grid Agent — terminals and Claude agent sessions",
   "author": "fahmi",
   "build": {
-    "appId": "com.suryasoft.grizord",
-    "productName": "Grizord",
+    "appId": "com.suryasoft.gridagent",
+    "productName": "Grid Agent",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -50,13 +50,16 @@
             "x64"
           ]
         }
-      ]
+      ],
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Grizord"
+      "shortcutName": "Grid Agent",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
     },
     "electronVersion": "33.4.11",
     "npmRebuild": false

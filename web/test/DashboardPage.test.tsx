@@ -3,7 +3,7 @@ import {
 } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { SessionSummary } from '@grizord/shared';
+import type { SessionSummary } from '@grid-agent/shared';
 
 const { useDashboardStream, decidePermission, answerQuestion } = vi.hoisted(() => ({
   useDashboardStream: vi.fn(),

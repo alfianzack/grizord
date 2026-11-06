@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { applyTheme, loadThemeId, nextThemeId, saveThemeId, themeById } from '@/lib/themes';
 
-/** Cycles Grizord's colour. Terminal colours are a separate setting. */
+/** Cycles Grid Agent's colour. Terminal colours are a separate setting. */
 export function ThemeButton() {
   const [themeId, setThemeId] = useState<string | null>(null);
 

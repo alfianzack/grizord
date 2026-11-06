@@ -14,7 +14,7 @@ import { Bus } from '../src/bus.ts';
 import { Supervisor } from '../src/supervisor.ts';
 import { realQuery } from '../src/sdk.ts';
 
-const workdir = mkdtempSync(join(tmpdir(), 'grizord-smoke-'));
+const workdir = mkdtempSync(join(tmpdir(), 'grid-agent-smoke-'));
 const db = openDb(':memory:');
 const bus = new Bus();
 const supervisor = new Supervisor(db, bus, realQuery);
@@ -26,7 +26,7 @@ const agent = createAgent(db, {
 
 const session = supervisor.start({
   agentId: agent.id,
-  prompt: 'Reply with exactly the word GRIZORD and nothing else. Do not use any tools.',
+  prompt: 'Reply with exactly the word GRIDAGENT and nothing else. Do not use any tools.',
 });
 
 console.log(`Started session ${session.id} in ${workdir}`);

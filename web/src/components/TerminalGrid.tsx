@@ -21,7 +21,7 @@ export interface GridItem {
    *
    * Omitted: the pane falls back to `bridge.pty.restart`, right for a local
    * shell. A function: used instead, labeled "reconnect" — a remote shell has
-   * no command to re-run, so ConnectionsTab wires this to kill the dead pane
+   * no command to re-run, so ConnectionsPanes wires this to kill the dead pane
    * and connect the same connection again. `null`: no control at all — used
    * when a remote pane's connection cannot be resolved, since a button that
    * cannot work must not be shown.
@@ -57,11 +57,17 @@ const SIDEBAR_WIDTH = '24rem';
 const SIDEBAR_TILE_MIN = '15rem';
 
 export function TerminalGrid({
-  items, onClose, footer,
+  items, onClose, footer, tileHeight,
 }: {
   items: GridItem[];
   onClose: (id: string) => void;
   footer?: ReactNode;
+  /**
+   * Height of a tile outside big mode, as a CSS length. Defaults to a fixed
+   * 22rem, which suits a grid of several shells. A chat is one tile on its own,
+   * so it passes a height that runs to the bottom of the window instead.
+   */
+  tileHeight?: string;
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(null);
 
@@ -117,7 +123,7 @@ export function TerminalGrid({
                 minHeight: 0,
               }
             : { gridColumn: 2, minHeight: 0 }
-          : undefined;
+          : tileHeight ? { height: tileHeight } : undefined;
 
         return (
           <section
@@ -125,7 +131,7 @@ export function TerminalGrid({
             style={tileStyle}
             className={`flex flex-col overflow-hidden rounded-lg border bg-[var(--color-panel)] ${
               isBig ? 'border-[var(--color-accent)]' : 'border-[var(--color-border)]'
-            } ${focused ? '' : 'h-[22rem]'}`}
+            } ${focused || tileHeight ? '' : 'h-[22rem]'}`}
           >
             <header className="flex shrink-0 items-center gap-2 border-b border-[var(--color-border)] px-3 py-2 text-sm">
               <span aria-hidden className="text-[var(--color-muted)]">$</span>

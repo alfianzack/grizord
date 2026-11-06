@@ -1,4 +1,4 @@
-import type { GrizordEventType } from '@grizord/shared';
+import type { GridAgentEventType } from '@grid-agent/shared';
 
 export interface SessionPatch {
   sdkSessionId?: string;
@@ -9,7 +9,7 @@ export interface SessionPatch {
 }
 
 export interface NormalizedEvent {
-  type: GrizordEventType;
+  type: GridAgentEventType;
   payload: Record<string, unknown>;
   activity?: string | null;
   patch?: SessionPatch;

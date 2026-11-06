@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { SessionSummary } from '@grizord/shared';
+import type { Project, SessionSummary } from '@grid-agent/shared';
 
-/** The home screen is the terminal grid. Agent sessions appear alongside. */
+/**
+ * The desktop window: a sidebar of Home / projects / connections / SDK agents,
+ * and a main area showing whichever is selected.
+ */
 
 const summaries: SessionSummary[] = [];
 
@@ -28,8 +31,8 @@ vi.mock('@/components/TerminalPane', () => ({
 }));
 
 /**
- * Panes of inactive tabs stay mounted and are hidden with CSS, so presence in
- * the document no longer means "on screen". These assertions are about what the
+ * Panes of hidden views stay mounted and are hidden with CSS, so presence in
+ * the document does not mean "on screen". These assertions are about what the
  * operator can see.
  */
 function visiblePaneIds(): string[] {
@@ -38,14 +41,27 @@ function visiblePaneIds(): string[] {
     .map((el) => el.textContent ?? '');
 }
 
+// Monaco does not run in jsdom; EditorTab's own tests cover the editor.
+vi.mock('@/components/MonacoView', () => ({
+  MonacoView: (require('react') as typeof import('react')).forwardRef(() => null),
+}));
+
 import HomePage from '@/app/page';
+
+const alpha: Project = { id: 'p1', name: 'alpha', path: 'C:/work/alpha', exists: true };
+const beta: Project = { id: 'p2', name: 'beta', path: 'C:/work/beta', exists: true };
+
+/** What main has pinned; projects.list reads it, open/adopt/remove change it. */
+let mainProjects: Project[] = [];
 
 const shortcutHandlers: Array<(a: 'new-terminal' | 'new-tab') => void> = [];
 
+type Shell = {
+  sessionId: string; state: string; cwd: string; isTerminal: boolean; label: string; kind: 'local' | 'ssh';
+};
+
 const bridge = {
   app: {
-    // The tab shell subscribes on mount; tests can fire a shortcut by calling
-    // the captured handler.
     onShortcut: vi.fn((cb: (a: 'new-terminal' | 'new-tab') => void) => {
       shortcutHandlers.push(cb);
       return () => {};
@@ -54,254 +70,230 @@ const bridge = {
     openInOS: vi.fn(async () => {}),
   },
   pty: {
-    list: vi.fn(async () => [] as Array<{
-      sessionId: string; state: string; cwd: string; isTerminal: boolean; kind: 'local' | 'ssh';
-    }>),
-    createTerminal: vi.fn(async () => ({ terminalId: 'term:1', cwd: 'C:/proj/api' })),
+    list: vi.fn(async () => [] as Shell[]),
+    createTerminal: vi.fn(async () => ({ terminalId: 'term:home', cwd: 'C:/Users/me' })),
     kill: vi.fn(async () => {}),
     markSessionEnded: vi.fn(async () => {}),
   },
+  projects: {
+    list: vi.fn(async () => [...mainProjects]),
+    open: vi.fn(async () => {
+      if (!mainProjects.some((p) => p.id === alpha.id)) mainProjects.push(alpha);
+      return alpha;
+    }),
+    adopt: vi.fn(async (rootId: string) => {
+      if (rootId !== alpha.id) return null;
+      mainProjects.push(alpha);
+      return alpha;
+    }),
+    remove: vi.fn(async (id: string) => { mainProjects = mainProjects.filter((p) => p.id !== id); }),
+    agents: vi.fn(async () => [{ id: 'claude', label: 'Claude', installed: true }]),
+    startChat: vi.fn(async () => ({ chatId: 'chat:1', cwd: 'C:/work/alpha' })),
+    createTerminal: vi.fn(async () => ({ terminalId: 'term:p1', cwd: 'C:/work/alpha' })),
+  },
 };
 
-const closeConnectionTab = () => screen.getByRole('button', { name: /close connection/i });
-const reopenConnectionTab = () => screen.findByRole('button', { name: /reopen.*connection/i });
+const startButton = () => screen.findByRole('button', { name: 'Start chat' });
+
+async function openAlpha() {
+  render(<HomePage />);
+  await userEvent.click(await screen.findByRole('button', { name: '+ Open folder' }));
+  await startButton();
+}
+
+async function startChatInAlpha() {
+  await openAlpha();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(visiblePaneIds()).toEqual(['chat:1']));
+}
 
 beforeEach(() => {
   summaries.length = 0;
   shortcutHandlers.length = 0;
   paneMounts.length = 0;
   paneUnmounts.length = 0;
+  mainProjects = [];
   localStorage.clear();
   bridge.pty.list.mockResolvedValue([]);
-  bridge.pty.createTerminal.mockResolvedValue({ terminalId: 'term:1', cwd: 'C:/proj/api' });
-  vi.stubGlobal('window', Object.assign(window, { grizord: bridge }));
+  vi.stubGlobal('window', Object.assign(window, { gridAgent: bridge }));
 });
 
 afterEach(() => {
-  delete (window as { grizord?: unknown }).grizord;
+  delete (window as { gridAgent?: unknown }).gridAgent;
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe('HomePage', () => {
-  it('offers New terminal in the desktop app', async () => {
-    render(<HomePage />);
-    expect((await screen.findAllByRole('button', { name: /new terminal/i })).length)
-      .toBeGreaterThan(0);
+  it('opens a folder as a project and lands on its new-chat screen', async () => {
+    await openAlpha();
+    expect(bridge.projects.open).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'alpha' })).toBeInTheDocument();
+    expect(screen.getByText(/Opens the Claude CLI in C:\/work\/alpha/)).toBeVisible();
   });
 
-  it('opens a terminal tile showing its folder', async () => {
-    render(<HomePage />);
-    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('terminal-pane')).toHaveTextContent('term:1');
-    });
-    // Folder name prominent, full path alongside it.
-    expect(screen.getByText('api')).toBeInTheDocument();
-    expect(screen.getByText('C:/proj/api')).toBeInTheDocument();
+  it('starting a chat adds Claude · Chat 1 under the project and shows its pane', async () => {
+    await startChatInAlpha();
+    expect(bridge.projects.startChat).toHaveBeenCalledWith('p1', 'claude');
+    expect(bridge.projects.startChat.mock.calls[0]).toHaveLength(2);
+    // The sidebar row and the project's top-bar tab both carry its name.
+    expect(screen.getAllByText('Claude · Chat 1').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Start chat' })).not.toBeInTheDocument();
   });
 
-  it('does not open a tile when the folder dialog is cancelled', async () => {
-    bridge.pty.createTerminal.mockResolvedValue(null as never);
-    render(<HomePage />);
-    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
-    await waitFor(() => {
-      expect(screen.queryByTestId('terminal-pane')).not.toBeInTheDocument();
-    });
+  it('a cap error on start shows the message and adds no chat', async () => {
+    bridge.projects.startChat.mockRejectedValueOnce(new Error('shell limit reached (24 open)'));
+    await openAlpha();
+    await userEvent.click(await startButton());
+
+    expect(await screen.findByText('shell limit reached (24 open)')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Start chat' })).toBeVisible();
+    expect(screen.queryByText('Claude · Chat 1')).not.toBeInTheDocument();
+    expect(screen.queryAllByTestId('terminal-pane')).toHaveLength(0);
   });
 
-  it('kills the shell when its tile is closed', async () => {
-    render(<HomePage />);
-    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
-    await screen.findByTestId('terminal-pane');
-
-    await userEvent.click(screen.getByTitle(/close terminal/i));
-    expect(bridge.pty.kill).toHaveBeenCalledWith('term:1');
-    await waitFor(() => {
-      expect(screen.queryByTestId('terminal-pane')).not.toBeInTheDocument();
-    });
-  });
-
-  it('recovers terminals main still holds after a window reload', async () => {
-    bridge.pty.list.mockResolvedValue([
-      { sessionId: 'term:9', state: 'live', cwd: 'C:/proj/web', isTerminal: true, kind: 'local' },
-      { sessionId: 'sess-1', state: 'live', cwd: 'C:/proj/api', isTerminal: false, kind: 'local' },
-    ]);
-    render(<HomePage />);
-    await waitFor(() => {
-      expect(screen.getByTestId('terminal-pane')).toHaveTextContent('term:9');
-    });
-    // The session shell is not a terminal tile — it belongs to a session card.
-    expect(screen.queryByText('C:/proj/api')).not.toBeInTheDocument();
-  });
-
-  it('does not adopt a remote SSH shell into the Terminals tab as an orphan', async () => {
-    bridge.pty.list.mockResolvedValue([
-      { sessionId: 'term:9', state: 'live', cwd: 'C:/proj/web', isTerminal: true, kind: 'local' },
-      { sessionId: 'ssh:1', state: 'live', cwd: '', isTerminal: true, kind: 'ssh' },
-    ]);
-    render(<HomePage />);
-    // The remote shell belongs to the Connection tab. That tab stays mounted so
-    // its pane is not torn down, but it must not be on screen from here.
-    await waitFor(() => {
-      expect(visiblePaneIds()).toEqual(['term:9']);
-    });
-  });
-
-  it('hides the New terminal action outside the desktop app', async () => {
-    delete (window as { grizord?: unknown }).grizord;
-    render(<HomePage />);
-    await waitFor(() => {
-      expect(screen.queryAllByRole('button', { name: /new terminal/i })).toHaveLength(0);
-    });
-  });
-
-  it('opens a terminal when main reports the Ctrl+N shortcut', async () => {
-    render(<HomePage />);
-    await waitFor(() => expect(shortcutHandlers.length).toBeGreaterThan(0));
-
-    shortcutHandlers[0]('new-terminal');
-    await waitFor(() => {
-      expect(bridge.pty.createTerminal).toHaveBeenCalled();
-    });
-  });
-
-  it('opens a tab when main reports the Ctrl+T shortcut', async () => {
-    render(<HomePage />);
-    await waitFor(() => expect(shortcutHandlers.length).toBeGreaterThan(0));
-
-    // The default layout already has one Terminal tab; + and Ctrl+T add more
-    // of the same kind, so the next one is numbered.
-    expect(screen.queryByRole('button', { name: /^Terminal 2/ })).not.toBeInTheDocument();
-    shortcutHandlers[0]('new-tab');
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^Terminal 2/ })).toBeInTheDocument();
-    });
-  });
-
-  it('adds a tab when + is clicked, with no menu to get clipped', async () => {
-    render(<HomePage />);
-    await screen.findByRole('button', { name: /^Agent/ });
-    await userEvent.click(screen.getByRole('button', { name: /new tab/i }));
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^Terminal 2/ })).toBeInTheDocument();
-    });
-  });
-
-  it('keeps each tab holding its own terminals', async () => {
-    bridge.pty.createTerminal
-      .mockResolvedValueOnce({ terminalId: 'term:a', cwd: 'C:/proj/one' })
-      .mockResolvedValueOnce({ terminalId: 'term:b', cwd: 'C:/proj/two' });
-
-    render(<HomePage />);
-    // Two terminals in the first tab.
-    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
-    await screen.findByText('one');
-    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
-    await screen.findByText('two');
-
-    // A second tab starts empty — the first tab's terminals stay with it.
-    await userEvent.click(screen.getByRole('button', { name: /new tab/i }));
-    await waitFor(() => {
-      expect(screen.getByText('one')).not.toBeVisible();
-      expect(screen.getByText('two')).not.toBeVisible();
-    });
-
-    // Back to the first tab: both are still there.
-    await userEvent.click(screen.getByRole('button', { name: /^Agent/ }));
-    await waitFor(() => {
-      expect(screen.getByText('one')).toBeInTheDocument();
-      expect(screen.getByText('two')).toBeInTheDocument();
-    });
-  });
-
-  /**
-   * The regression behind a tile coming back black.
-   *
-   * Switching tabs used to unmount the inactive tab, which disposed every xterm
-   * in it. Coming back rebuilt the terminal and replayed the scrollback into it
-   * — raw TUI bytes, absolute cursor moves and all, re-run against a fresh grid.
-   * The tile came back black, or without a prompt. Keeping the pane mounted is
-   * the fix, so a pane must never unmount on a tab switch.
-   */
-  it('never unmounts a terminal when the operator switches tabs and comes back', async () => {
-    bridge.pty.createTerminal.mockResolvedValueOnce({ terminalId: 'term:a', cwd: 'C:/proj/one' });
-
-    render(<HomePage />);
-    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
-    await screen.findByText('one');
-    paneUnmounts.length = 0;
+  it('switching projects keeps every pane mounted', async () => {
+    mainProjects = [beta];
+    await startChatInAlpha();
     const mountedOnce = [...paneMounts];
+    paneUnmounts.length = 0;
 
-    // Agent -> Connection -> Agent, the round trip that left the tile black.
-    await userEvent.click(screen.getByRole('button', { name: /^Connection/ }));
-    await waitFor(() => expect(screen.getByText('one')).not.toBeVisible());
-    await userEvent.click(screen.getByRole('button', { name: /^Agent/ }));
-    await waitFor(() => expect(screen.getByText('one')).toBeVisible());
+    await userEvent.click(screen.getByRole('button', { name: 'beta' }));
+    await waitFor(() => expect(visiblePaneIds()).toEqual([]));
+    await userEvent.click(screen.getByRole('button', { name: 'alpha' }));
+    await waitFor(() => expect(visiblePaneIds()).toEqual(['chat:1']));
 
-    // Still the same xterm it was before the trip: never torn down, never
-    // rebuilt from a replay.
+    // The same xterm as before the trip: never torn down, never rebuilt.
     expect(paneUnmounts).toEqual([]);
     expect(paneMounts).toEqual(mountedOnce);
   });
 
-  it('keeps the panes of a hidden tab in the document so they are not rebuilt', async () => {
-    bridge.pty.createTerminal.mockResolvedValueOnce({ terminalId: 'term:a', cwd: 'C:/proj/one' });
+  it('Ctrl+T on a project opens its new-chat screen; Ctrl+N opens a terminal there', async () => {
+    await startChatInAlpha();
+    expect(shortcutHandlers.length).toBeGreaterThan(0);
 
+    shortcutHandlers[0]('new-tab');
+    expect(await startButton()).toBeVisible();
+
+    shortcutHandlers[0]('new-terminal');
+    await waitFor(() => expect(bridge.projects.createTerminal).toHaveBeenCalledWith('p1'));
+    await waitFor(() => expect(visiblePaneIds()).toEqual(['term:p1']));
+    expect(bridge.pty.createTerminal).not.toHaveBeenCalled();
+  });
+
+  it("a project's empty Terminal view opens its first terminal by click", async () => {
+    await openAlpha();
+    await userEvent.click(screen.getByRole('button', { name: 'Terminal' }));
+    const visible = screen.getAllByRole('button', { name: '+ New terminal' })
+      .filter((el) => !el.closest('[hidden]'));
+    expect(visible).toHaveLength(1);
+
+    await userEvent.click(visible[0]);
+    await waitFor(() => expect(bridge.projects.createTerminal).toHaveBeenCalledWith('p1'));
+    await waitFor(() => expect(visiblePaneIds()).toEqual(['term:p1']));
+  });
+
+  it('Ctrl+N with Home selected opens a Home shell', async () => {
     render(<HomePage />);
-    await userEvent.click((await screen.findAllByRole('button', { name: /new terminal/i }))[0]);
-    await screen.findByText('one');
+    await screen.findByRole('button', { name: 'Home' });
+    await waitFor(() => expect(shortcutHandlers.length).toBeGreaterThan(0));
 
-    await userEvent.click(screen.getByRole('button', { name: /^Connection/ }));
+    shortcutHandlers[0]('new-terminal');
+    await waitFor(() => expect(bridge.pty.createTerminal).toHaveBeenCalledWith(false));
+    await waitFor(() => expect(visiblePaneIds()).toEqual(['term:home']));
+    expect(bridge.projects.createTerminal).not.toHaveBeenCalled();
+  });
 
-    // Present but not on screen — the distinction the whole fix rests on.
+  it('removing a project with live shells asks first and kills them on confirm', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await startChatInAlpha();
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'alpha' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Remove from sidebar' }));
+
+    expect(confirm).toHaveBeenCalledWith('Remove alpha? This closes 1 chat(s)/terminal(s).');
+    expect(bridge.pty.kill).toHaveBeenCalledWith('chat:1');
+    await waitFor(() => expect(bridge.projects.remove).toHaveBeenCalledWith('p1'));
     await waitFor(() => {
-      expect(screen.getByTestId('terminal-pane')).toBeInTheDocument();
-      expect(visiblePaneIds()).toEqual([]);
+      expect(screen.queryByRole('button', { name: 'alpha' })).not.toBeInTheDocument();
+      expect(screen.queryAllByTestId('terminal-pane')).toHaveLength(0);
     });
   });
 
-  it('offers no control to reopen the Connection tab while one is already open', async () => {
-    render(<HomePage />);
-    await screen.findByRole('button', { name: /^Connection/ });
-    expect(screen.queryByRole('button', { name: /reopen.*connection/i })).not.toBeInTheDocument();
+  it('cancelling project removal changes nothing', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await startChatInAlpha();
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'alpha' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Remove from sidebar' }));
+
+    expect(confirm).toHaveBeenCalled();
+    expect(bridge.pty.kill).not.toHaveBeenCalled();
+    expect(bridge.projects.remove).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'alpha' })).toBeInTheDocument();
+    expect(visiblePaneIds()).toEqual(['chat:1']);
   });
 
-  it('kills every open remote shell when the Connection tab is closed', async () => {
-    // The Connection tab keeps its remote panes in component state, not in tab
-    // state (terminalIds is always [] for it), so closing it cannot rely on
-    // the terminalIds cleanup path local tabs use. Without this, a closed
-    // Connection tab leaves ssh shells registered against the 12-shell cap
-    // with nothing able to show or close them.
+  it('reload re-adopts live chats under their project', async () => {
+    mainProjects = [alpha];
+    localStorage.setItem('grid-agent.workspace.v1', JSON.stringify({
+      selection: { kind: 'project', projectId: 'p1' },
+      projects: {
+        p1: {
+          chats: [
+            { id: 'chat:1', agentId: 'claude', agentLabel: 'Claude', title: 'Claude · Chat 1' },
+            { id: 'chat:gone', agentId: 'claude', agentLabel: 'Claude', title: 'Claude · Chat 2' },
+          ],
+          terminalIds: [],
+          view: 'chat',
+          activeChatId: 'chat:1',
+        },
+      },
+      homeTerminalIds: [],
+      expanded: ['p1'],
+    }));
     bridge.pty.list.mockResolvedValue([
-      { sessionId: 'ssh:1', state: 'live', cwd: '', isTerminal: true, kind: 'ssh' },
-      { sessionId: 'term:9', state: 'live', cwd: 'C:/proj', isTerminal: true, kind: 'local' },
+      { sessionId: 'chat:1', state: 'live', cwd: 'C:/work/alpha', isTerminal: true, label: '', kind: 'local' },
+      { sessionId: 'ssh:1', state: 'live', cwd: '', isTerminal: true, label: 'me@host:22', kind: 'ssh' },
     ]);
     render(<HomePage />);
-    await screen.findByRole('button', { name: /^Connection/ });
 
-    await userEvent.click(closeConnectionTab());
-
-    await waitFor(() => expect(bridge.pty.kill).toHaveBeenCalledWith('ssh:1'));
-    expect(bridge.pty.kill).not.toHaveBeenCalledWith('term:9');
+    await waitFor(() => expect(visiblePaneIds()).toEqual(['chat:1']));
+    await waitFor(() => expect(screen.getByTestId('dot-chat:1')).toHaveAttribute('data-live', 'true'));
+    // The chat main no longer holds is dropped rather than shown dead.
+    expect(screen.queryByText('Claude · Chat 2')).not.toBeInTheDocument();
+    // ...and its pane never mounted at all, so it never flashed "unknown session".
+    expect(paneMounts).not.toContain('chat:gone');
+    // The remote shell belongs to Connections, never adopted into Home.
+    await userEvent.click(screen.getByRole('button', { name: 'Home' }));
+    await waitFor(() => expect(visiblePaneIds()).toEqual([]));
   });
 
-  it('recreates the Connection tab through a control that appears only once it is gone', async () => {
+  it('migrates editor tabs to projects on first load', async () => {
+    localStorage.setItem('grid-agent.tabs.v2', JSON.stringify({
+      tabs: [
+        { id: 't1', kind: 'agents', title: 'Agent', terminalIds: [] },
+        { id: 't2', kind: 'editor', title: 'alpha', terminalIds: [], editorRootId: 'p1' },
+      ],
+      activeId: 't1',
+    }));
     render(<HomePage />);
-    await screen.findByRole('button', { name: /^Connection/ });
 
-    await userEvent.click(closeConnectionTab());
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /^Connection/ })).not.toBeInTheDocument();
-    });
+    expect(await screen.findByRole('button', { name: 'alpha' })).toBeInTheDocument();
+    expect(bridge.projects.adopt).toHaveBeenCalledWith('p1');
+    expect(bridge.projects.adopt).toHaveBeenCalledTimes(1);
+    // The old key is left in place for a downgrade.
+    expect(localStorage.getItem('grid-agent.tabs.v2')).not.toBeNull();
+  });
 
-    const reopen = await reopenConnectionTab();
-    await userEvent.click(reopen);
+  it('browser build shows only the Agents view', async () => {
+    delete (window as { gridAgent?: unknown }).gridAgent;
+    render(<HomePage />);
 
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^Connection/ })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /reopen.*connection/i })).not.toBeInTheDocument();
-    });
+    expect(await screen.findByText(/No agent sessions/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Agents (SDK)' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Home' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Projects')).not.toBeInTheDocument();
+    expect(screen.queryByText('Connections')).not.toBeInTheDocument();
   });
 });

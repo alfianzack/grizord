@@ -1,14 +1,14 @@
-# Grizord SSH Connections Implementation Plan
+# Grid Agent SSH Connections Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Give Grizord a Connection tab holding saved SSH connections — name, username, host, port, password — where one click opens a remote shell in the existing terminal grid.
+**Goal:** Give Grid Agent a Connection tab holding saved SSH connections — name, username, host, port, password — where one click opens a remote shell in the existing terminal grid.
 
-**Architecture:** Connections live in a new `connection` table in `grizord.db`, with the password sealed by Electron `safeStorage` (Windows DPAPI). The renderer only ever sends a connection id; main looks up the row, unseals the password, dials with `ssh2`, and hands the resulting object to `PtyManager` through a new `adopt()` method. Because an SSH channel satisfies the existing `PtyLike` interface, remote shells reuse the registry, the shell cap, the scrollback ring and the xterm pane unchanged.
+**Architecture:** Connections live in a new `connection` table in `grid-agent.db`, with the password sealed by Electron `safeStorage` (Windows DPAPI). The renderer only ever sends a connection id; main looks up the row, unseals the password, dials with `ssh2`, and hands the resulting object to `PtyManager` through a new `adopt()` method. Because an SSH channel satisfies the existing `PtyLike` interface, remote shells reuse the registry, the shell cap, the scrollback ring and the xterm pane unchanged.
 
 **Tech Stack:** TypeScript, Electron 33, better-sqlite3, `ssh2` 1.17 (pure-JS; its `cpu-features` dependency is optional), React 19 / Next.js 15, Vitest.
 
-**Spec:** `docs/superpowers/specs/2026-09-17-grizord-ssh-connections-design.md`
+**Spec:** `docs/superpowers/specs/2026-09-17-grid-agent-ssh-connections-design.md`
 
 ## Global Constraints
 
@@ -33,11 +33,11 @@
 | `desktop/src/ssh.ts` (create) | `connectSsh` — an `ssh2` shell channel exposed as a `PtyLike` |
 | `desktop/src/ssh-service.ts` (create) | Orchestration: row → unseal → room check → dial → adopt |
 | `desktop/src/pty-manager.ts` (modify) | `ensureRoom()`, `adopt()`, `label` on `ShellInfo` |
-| `desktop/src/channels.ts` (modify) | Five `grizord:ssh:*` channel names |
-| `desktop/src/preload.ts` (modify) | `window.grizord.ssh` |
+| `desktop/src/channels.ts` (modify) | Five `grid-agent:ssh:*` channel names |
+| `desktop/src/preload.ts` (modify) | `window.gridAgent.ssh` |
 | `desktop/src/main.ts` (modify) | Wires the handlers, the host-key dialog, the real `ssh2` client |
 | `web/src/lib/tabs.ts` (modify) | Third tab kind, three-tab default, v1 → v2 migration |
-| `web/src/lib/bridge.ts` (modify) | `ssh` on `GrizordBridge` |
+| `web/src/lib/bridge.ts` (modify) | `ssh` on `GridAgentBridge` |
 | `web/src/lib/connections.ts` (create) | Draft validation and draft → `ConnectionInput` |
 | `web/src/components/TerminalGrid.tsx` (create) | The tiling/big-mode grid, extracted so both tabs use it |
 | `web/src/components/TerminalsTab.tsx` (modify) | Becomes a thin caller of the grid |
@@ -56,7 +56,7 @@
 
 **Interfaces:**
 - Consumes: nothing.
-- Produces: `Connection`, `ConnectionInput` (from `@grizord/shared`); `Secrets` interface with `available(): boolean`, `seal(plain: string): Buffer`, `open(sealed: Buffer): string`; `electronSecrets(safeStorage: SafeStorageLike): Secrets`; `fakeSecrets(opts?: { available?: boolean }): Secrets` exported from the test file is NOT needed — Task 2 defines its own.
+- Produces: `Connection`, `ConnectionInput` (from `@grid-agent/shared`); `Secrets` interface with `available(): boolean`, `seal(plain: string): Buffer`, `open(sealed: Buffer): string`; `electronSecrets(safeStorage: SafeStorageLike): Secrets`; `fakeSecrets(opts?: { available?: boolean }): Secrets` exported from the test file is NOT needed — Task 2 defines its own.
 
 Note on `shared/src/types.ts`: this file contains **type declarations only**. The server runs under `--experimental-strip-types`, which rejects value exports from it. Do not add a const, a function or an enum here.
 
@@ -203,7 +203,7 @@ git commit -m "feat(desktop): connection types and the secrets seam"
 - Test: `desktop/test/connections.test.ts`
 
 **Interfaces:**
-- Consumes: `Secrets` from `../src/secrets.ts`; `Connection`, `ConnectionInput` from `@grizord/shared`.
+- Consumes: `Secrets` from `../src/secrets.ts`; `Connection`, `ConnectionInput` from `@grid-agent/shared`.
 - Produces:
   ```ts
   export function ensureConnectionTable(db: Database): void;
@@ -251,7 +251,7 @@ let file: string;
 let db: Db;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'grizord-conn-'));
+  dir = mkdtempSync(join(tmpdir(), 'grid-agent-conn-'));
   file = join(dir, 'test.db');
   db = new Database(file);
   ensureConnectionTable(db);
@@ -369,7 +369,7 @@ Expected: FAIL — `Cannot find module '../src/db/connections.ts'`.
 ```ts
 import { randomUUID } from 'node:crypto';
 import type { Database } from 'better-sqlite3';
-import type { Connection, ConnectionInput } from '@grizord/shared';
+import type { Connection, ConnectionInput } from '@grid-agent/shared';
 import type { Secrets } from '../secrets.ts';
 
 /**
@@ -1058,7 +1058,7 @@ import type { PtyLike } from './pty-manager.ts';
 /**
  * An SSH shell channel, shaped like a local PTY.
  *
- * Grizord uses the ssh2 library rather than spawning the system `ssh.exe` for one
+ * Grid Agent uses the ssh2 library rather than spawning the system `ssh.exe` for one
  * reason: ssh.exe reads its password from its own console, so a saved password
  * could only ever be something you copy and paste. Here it is a real login.
  *
@@ -1286,7 +1286,7 @@ let dir: string;
 let db: Db;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'grizord-sshsvc-'));
+  dir = mkdtempSync(join(tmpdir(), 'grid-agent-sshsvc-'));
   db = new Database(join(dir, 'test.db'));
   ensureConnectionTable(db);
 });
@@ -1511,7 +1511,7 @@ git commit -m "feat(desktop): connect service turning a connection id into a she
 
 **Interfaces:**
 - Consumes: everything from Tasks 1–5.
-- Produces: `window.grizord.ssh` with
+- Produces: `window.gridAgent.ssh` with
   ```ts
   list(): Promise<Connection[]>;
   create(input: ConnectionInput): Promise<Connection>;
@@ -1519,7 +1519,7 @@ git commit -m "feat(desktop): connect service turning a connection id into a she
   remove(id: string): Promise<void>;
   connect(id: string, password?: string): Promise<{ terminalId: string; label: string }>;
   ```
-  and `GrizordBridge.pty.list()` entries gain `label: string` and `kind: 'local' | 'ssh'`.
+  and `GridAgentBridge.pty.list()` entries gain `label: string` and `kind: 'local' | 'ssh'`.
 
 This task has no new unit tests: it is wiring across the Electron process boundary, which the existing suite does not model. It is verified by typecheck, by the untouched suites staying green, and by Task 10's launch check.
 
@@ -1530,11 +1530,11 @@ In `desktop/src/channels.ts`, inside the `CHANNELS` object, after the `// app` g
 ```ts
   // ssh connections — desktop only, deliberately NOT part of DataOp, which is
   // shared with the HTTP transport the browser build uses.
-  sshList: 'grizord:ssh:list',
-  sshCreate: 'grizord:ssh:create',
-  sshUpdate: 'grizord:ssh:update',
-  sshDelete: 'grizord:ssh:delete',
-  sshConnect: 'grizord:ssh:connect',
+  sshList: 'grid-agent:ssh:list',
+  sshCreate: 'grid-agent:ssh:create',
+  sshUpdate: 'grid-agent:ssh:update',
+  sshDelete: 'grid-agent:ssh:delete',
+  sshConnect: 'grid-agent:ssh:connect',
 ```
 
 - [ ] **Step 2: Expose them in `desktop/src/preload.ts`**
@@ -1572,7 +1572,7 @@ import {
 } from './db/connections.ts';
 import { connectSsh } from './ssh.ts';
 import { connectConnection } from './ssh-service.ts';
-import type { ConnectionInput } from '@grizord/shared';
+import type { ConnectionInput } from '@grid-agent/shared';
 ```
 
 (`safeStorage` may be merged into the existing `from 'electron'` import rather than duplicated.)
@@ -1622,10 +1622,10 @@ Where the other `ipcMain.handle` calls are registered, add:
 Add the import and the group:
 
 ```ts
-import type { Connection, ConnectionInput } from '@grizord/shared';
+import type { Connection, ConnectionInput } from '@grid-agent/shared';
 ```
 
-Inside `GrizordBridge`, add `label: string;` and `kind: 'local' | 'ssh';` to the `pty.list()` element type, and add:
+Inside `GridAgentBridge`, add `label: string;` and `kind: 'local' | 'ssh';` to the `pty.list()` element type, and add:
 
 ```ts
   /** Present only in the desktop app; the browser build has no SSH. */
@@ -1668,7 +1668,7 @@ git commit -m "feat(desktop): IPC surface for saved connections"
 
 **Interfaces:**
 - Consumes: nothing.
-- Produces: `TabKind = 'terminals' | 'agents' | 'connections'`; `TABS_KEY = 'grizord.tabs.v2'`; `TABS_KEY_V1 = 'grizord.tabs.v1'`; `initialState()` returning three tabs; `addTab(state, kind)` unchanged in signature.
+- Produces: `TabKind = 'terminals' | 'agents' | 'connections'`; `TABS_KEY = 'grid-agent.tabs.v2'`; `TABS_KEY_V1 = 'grid-agent.tabs.v1'`; `initialState()` returning three tabs; `addTab(state, kind)` unchanged in signature.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1855,9 +1855,9 @@ export type TabKind = 'terminals' | 'agents' | 'connections';
 ```
 
 ```ts
-export const TABS_KEY = 'grizord.tabs.v2';
+export const TABS_KEY = 'grid-agent.tabs.v2';
 /** The previous key. Read once to migrate, then left in place. */
-export const TABS_KEY_V1 = 'grizord.tabs.v1';
+export const TABS_KEY_V1 = 'grid-agent.tabs.v1';
 
 const FIRST_TITLE = 'Agent';
 const CONNECTIONS_TITLE = 'Connection';
@@ -2288,7 +2288,7 @@ git commit -m "refactor(web): extract the terminal grid so both tabs share big m
 - Test: `web/test/connections.test.ts`
 
 **Interfaces:**
-- Consumes: `ConnectionInput` from `@grizord/shared`.
+- Consumes: `ConnectionInput` from `@grid-agent/shared`.
 - Produces:
   ```ts
   export interface ConnectionDraft {
@@ -2306,7 +2306,7 @@ Create `web/test/connections.test.ts`:
 
 ```ts
 import { describe, it, expect } from 'vitest';
-import type { Connection } from '@grizord/shared';
+import type { Connection } from '@grid-agent/shared';
 import {
   emptyDraft, draftFrom, validateDraft, toInput,
 } from '@/lib/connections';
@@ -2397,7 +2397,7 @@ Expected: FAIL — cannot resolve `@/lib/connections`.
 ```ts
 'use client';
 
-import type { Connection, ConnectionInput } from '@grizord/shared';
+import type { Connection, ConnectionInput } from '@grid-agent/shared';
 
 /**
  * The connection form's state, and the rules for turning it into an input.
@@ -2492,7 +2492,7 @@ Create `web/test/ConnectionsTab.test.tsx`:
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Connection } from '@grizord/shared';
+import type { Connection } from '@grid-agent/shared';
 
 vi.mock('@/components/TerminalPane', () => ({
   TerminalPane: ({ sessionId }: { sessionId: string }) => (
@@ -2529,7 +2529,7 @@ beforeEach(() => {
   ssh.list.mockResolvedValue([saved]);
   ssh.connect.mockResolvedValue({ terminalId: 'ssh:1', label: 'root@10.0.0.5:22' });
   pty.list.mockResolvedValue([]);
-  (window as unknown as { grizord?: unknown }).grizord = { ssh, pty };
+  (window as unknown as { gridAgent?: unknown }).gridAgent = { ssh, pty };
 });
 
 describe('ConnectionsTab', () => {
@@ -2750,7 +2750,7 @@ export function ConnectionForm({
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { Connection } from '@grizord/shared';
+import type { Connection } from '@grid-agent/shared';
 import { getBridge } from '@/lib/bridge';
 import { TerminalGrid, type GridItem } from './TerminalGrid';
 import { ConnectionForm } from './ConnectionForm';
@@ -3050,7 +3050,7 @@ git commit -m "feat(web): the Connection tab"
 
 **Files:**
 - Modify: `README.md`
-- Verify: `desktop/release/Grizord Setup 0.1.0.exe`
+- Verify: `desktop/release/Grid Agent Setup 0.1.0.exe`
 
 - [ ] **Step 1: Run every suite from the repo root**
 
@@ -3065,7 +3065,7 @@ Expected: the static export completes.
 - [ ] **Step 3: Build the installer**
 
 Run: `npm run pack`
-Expected: `desktop/release/Grizord Setup 0.1.0.exe` is written.
+Expected: `desktop/release/Grid Agent Setup 0.1.0.exe` is written.
 
 - [ ] **Step 4: Verify ssh2 was actually packaged**
 
@@ -3081,7 +3081,7 @@ Expected: a number greater than zero. If it is zero, `ssh2` is in the wrong depe
 
 Run:
 ```bash
-powershell -Command '$p = Start-Process "desktop\release\win-unpacked\Grizord.exe" -PassThru; Start-Sleep -Seconds 12; if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { "ALIVE"; Stop-Process -Id $p.Id -Force } else { "EXITED " + $p.ExitCode }' 
+powershell -Command '$p = Start-Process "desktop\release\win-unpacked\Grid Agent.exe" -PassThru; Start-Sleep -Seconds 12; if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { "ALIVE"; Stop-Process -Id $p.Id -Force } else { "EXITED " + $p.ExitCode }' 
 ```
 Expected: `ALIVE`. Do **not** dial a real server: connecting to a host is the operator's decision, not the implementer's.
 
@@ -3102,7 +3102,7 @@ username, a host, a port and a password; clicking it opens a remote shell in the
 same grid as local terminals, with the same big mode.
 
 Passwords are encrypted with Windows DPAPI (Electron's `safeStorage`) before
-they reach `grizord.db`, and are unsealed only inside the main process for the
+they reach `grid-agent.db`, and are unsealed only inside the main process for the
 length of one connect. The renderer is never told a password — it sends a
 connection id and nothing else.
 

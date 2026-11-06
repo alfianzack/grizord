@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { Backend } from '../src/backend.ts';
 import { statusFor } from '../src/status.ts';
 import { makeFakeQueryFn, type FakeQuery } from '../../server/test/fake-query.ts';
-import type { NewAgent } from '@grizord/shared';
+import type { NewAgent } from '@grid-agent/shared';
 
 /**
  * Backend is what the desktop app uses instead of the HTTP routes, so these

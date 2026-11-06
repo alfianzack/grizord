@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { PendingRequest } from '@grizord/shared';
+import type { PendingRequest } from '@grid-agent/shared';
 import { InputView } from './PermissionCard';
 
 export function QuestionCard({

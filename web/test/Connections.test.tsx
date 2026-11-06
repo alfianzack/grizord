@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Connection } from '@grizord/shared';
+import type { Connection } from '@grid-agent/shared';
 
 vi.mock('@/components/TerminalPane', () => ({
   TerminalPane: ({ sessionId, onRestart }: { sessionId: string; onRestart?: (() => void) | null }) => (
@@ -18,7 +18,16 @@ vi.mock('@/components/TerminalPane', () => ({
   ),
 }));
 
-import { ConnectionsTab } from '@/components/ConnectionsTab';
+import { useConnections } from '@/lib/useConnections';
+import { ConnectionsList } from '@/components/ConnectionsList';
+import { ConnectionsPanes } from '@/components/ConnectionsPanes';
+
+function Harness({ desktop = true, onShow = () => {}, onShowOpen }: {
+  desktop?: boolean; onShow?: () => void; onShowOpen?: () => void;
+}) {
+  const c = useConnections(desktop, onShow);
+  return <><ConnectionsList c={c} onShowOpen={onShowOpen} /><ConnectionsPanes c={c} /></>;
+}
 
 const saved: Connection = {
   id: 'c1', name: 'vps', username: 'root', host: '10.0.0.5', port: 22,
@@ -47,18 +56,18 @@ beforeEach(() => {
   ssh.list.mockResolvedValue([saved]);
   ssh.connect.mockResolvedValue({ terminalId: 'ssh:1', label: 'root@10.0.0.5:22' });
   pty.list.mockResolvedValue([]);
-  (window as unknown as { grizord?: unknown }).grizord = { ssh, pty };
+  (window as unknown as { gridAgent?: unknown }).gridAgent = { ssh, pty };
 });
 
-describe('ConnectionsTab', () => {
+describe('Connections', () => {
   it('lists saved connections', async () => {
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     expect(await screen.findByText('vps')).toBeTruthy();
     expect(screen.getByText('root@10.0.0.5:22')).toBeTruthy();
   });
 
   it('connects by id and nothing else, then shows the pane', async () => {
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
 
     // The id is the whole payload: the host, the user and the secret stay in main.
@@ -71,7 +80,7 @@ describe('ConnectionsTab', () => {
       { sessionId: 'ssh:old', state: 'live', cwd: '', label: 'root@10.0.0.5:22', kind: 'ssh', isTerminal: true },
       { sessionId: 'term:1', state: 'live', cwd: 'C:/proj', label: 'C:/proj', kind: 'local', isTerminal: true },
     ]);
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
 
     // The remote one comes back; the local terminal belongs to another tab.
     expect(await screen.findByTestId('terminal-pane')).toHaveTextContent('ssh:old');
@@ -88,7 +97,7 @@ describe('ConnectionsTab', () => {
     }>) => void;
     pty.list.mockReturnValue(new Promise((resolve) => { resolveList = resolve; }));
 
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
     expect(await screen.findByTestId('terminal-pane')).toHaveTextContent('ssh:1');
 
@@ -103,7 +112,7 @@ describe('ConnectionsTab', () => {
 
   it('shows a readable error when the connect fails, and opens no pane', async () => {
     ssh.connect.mockRejectedValue(new Error('authentication failed — check the username and password'));
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
 
     expect(await screen.findByText(/authentication failed/i)).toBeTruthy();
@@ -112,7 +121,7 @@ describe('ConnectionsTab', () => {
 
   it('asks for a password when the connection has none saved, and passes it through', async () => {
     ssh.list.mockResolvedValue([noPassword]);
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /connect to bare/i }));
 
     const field = await screen.findByLabelText(/password/i);
@@ -123,7 +132,7 @@ describe('ConnectionsTab', () => {
   });
 
   it('creates a connection from the form', async () => {
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /new connection/i }));
 
     await userEvent.type(screen.getByLabelText(/^name/i), 'prod');
@@ -138,7 +147,7 @@ describe('ConnectionsTab', () => {
   });
 
   it('refuses to save an invalid port and does not call the bridge', async () => {
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /new connection/i }));
 
     await userEvent.type(screen.getByLabelText(/^name/i), 'prod');
@@ -155,7 +164,7 @@ describe('ConnectionsTab', () => {
   it('guards create against a double-click, so only one connection is made', async () => {
     let release!: (c: Connection) => void;
     ssh.create.mockReturnValue(new Promise((resolve) => { release = resolve; }));
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /new connection/i }));
 
     await userEvent.type(screen.getByLabelText(/^name/i), 'prod');
@@ -172,7 +181,7 @@ describe('ConnectionsTab', () => {
   });
 
   it('closes the form and reports a failed refresh after a successful create', async () => {
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await screen.findByText('vps');
 
     // The create itself succeeds — only the follow-up refresh fails. The
@@ -193,7 +202,7 @@ describe('ConnectionsTab', () => {
   });
 
   it('edits without resending the stored password', async () => {
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /edit vps/i }));
     await userEvent.clear(screen.getByLabelText(/^name/i));
     await userEvent.type(screen.getByLabelText(/^name/i), 'renamed');
@@ -205,7 +214,7 @@ describe('ConnectionsTab', () => {
   });
 
   it('deletes after confirming', async () => {
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /delete vps/i }));
     await userEvent.click(await screen.findByRole('button', { name: /^delete$/i }));
     await waitFor(() => expect(ssh.remove).toHaveBeenCalledWith('c1'));
@@ -215,7 +224,7 @@ describe('ConnectionsTab', () => {
     // Once, not persistent: a lingering rejection here would silently break
     // every later test in this file that calls ssh.remove successfully.
     ssh.remove.mockRejectedValueOnce(new Error('server refused the delete'));
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /delete vps/i }));
     await userEvent.click(await screen.findByRole('button', { name: /^delete$/i }));
 
@@ -227,7 +236,7 @@ describe('ConnectionsTab', () => {
   });
 
   it('closes the confirm dialog and reports a failed refresh after a successful delete', async () => {
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await screen.findByText('vps');
 
     // The removal itself succeeds — only the follow-up refresh fails. The
@@ -244,7 +253,7 @@ describe('ConnectionsTab', () => {
   it('guards delete against a double-click, so only one remove call is made', async () => {
     let release!: () => void;
     ssh.remove.mockReturnValue(new Promise((resolve) => { release = resolve; }));
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /delete vps/i }));
 
     const del = await screen.findByRole('button', { name: /^delete$/i });
@@ -261,7 +270,7 @@ describe('ConnectionsTab', () => {
     // command to re-run — so the default restart button would be a control
     // that does nothing on the normal end of every remote session. The pane
     // must instead carry its connectionId and wire a real reconnect.
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
     await screen.findByTestId('terminal-pane');
 
@@ -278,7 +287,7 @@ describe('ConnectionsTab', () => {
     // that id blindly leaves a button that closes the pane and then silently
     // does nothing — worse than the inert control this whole feature replaced.
     // With nothing to reopen, the right answer is no button at all.
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
     await screen.findByTestId('terminal-pane');
     expect(screen.getByRole('button', { name: /reconnect ssh:1/i })).toBeTruthy();
@@ -298,7 +307,7 @@ describe('ConnectionsTab', () => {
     // connection to save one", which sends the operator to the wrong place:
     // this connection is meant to be asked every time.
     ssh.list.mockResolvedValue([noPassword]);
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: /connect to bare/i }));
     await userEvent.type(await screen.findByLabelText(/password/i), 'typed-once');
     await userEvent.click(screen.getByRole('button', { name: /^connect$/i }));
@@ -319,7 +328,7 @@ describe('ConnectionsTab', () => {
     pty.list.mockResolvedValue([
       { sessionId: 'ssh:old', state: 'live', cwd: '', label: 'root@10.0.0.5:22', kind: 'ssh', isTerminal: true },
     ]);
-    render(<ConnectionsTab desktop />);
+    render(<Harness />);
     await screen.findByTestId('terminal-pane');
 
     await userEvent.click(await screen.findByRole('button', { name: /reconnect ssh:old/i }));
@@ -328,7 +337,63 @@ describe('ConnectionsTab', () => {
   });
 
   it('tells a browser user that connections need the desktop app', () => {
-    render(<ConnectionsTab desktop={false} />);
+    render(<Harness desktop={false} />);
     expect(screen.getByText(/only available in the desktop app/i)).toBeTruthy();
+  });
+
+  it('right-click on a row offers edit and delete', async () => {
+    render(<Harness />);
+    const row = await screen.findByRole('button', { name: /connect to vps/i });
+    fireEvent.contextMenu(row);
+
+    const menu = await screen.findByRole('menu');
+    await userEvent.click(within(menu).getByRole('menuitem', { name: /^edit$/i }));
+    expect(await screen.findByLabelText(/^name/i)).toBeTruthy();
+
+    fireEvent.contextMenu(row);
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /^delete$/i }));
+    expect(await screen.findByText(/delete the connection/i)).toBeTruthy();
+  });
+
+  it('connecting calls onShow', async () => {
+    const onShow = vi.fn();
+    render(<Harness onShow={onShow} />);
+    await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
+    await screen.findByTestId('terminal-pane');
+    expect(onShow).toHaveBeenCalled();
+  });
+
+  it('calls onShow for a failed connect, so the error is visible', async () => {
+    ssh.connect.mockRejectedValue(new Error('boom'));
+    const onShow = vi.fn();
+    render(<Harness onShow={onShow} />);
+    await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
+    expect(await screen.findByText(/boom/i)).toBeTruthy();
+    expect(onShow).toHaveBeenCalled();
+  });
+
+  it('calls onShow for new and password modes, but not for closing', async () => {
+    ssh.list.mockResolvedValue([noPassword]);
+    const onShow = vi.fn();
+    render(<Harness onShow={onShow} />);
+    await userEvent.click(await screen.findByRole('button', { name: /new connection/i }));
+    expect(onShow).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(onShow).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(await screen.findByRole('button', { name: /connect to bare/i }));
+    expect(onShow).toHaveBeenCalledTimes(2);
+  });
+
+  it('the Connections header shows the open shells, with their count, and dials nothing', async () => {
+    const onShowOpen = vi.fn();
+    render(<Harness onShowOpen={onShowOpen} />);
+    await userEvent.click(await screen.findByRole('button', { name: /connect to vps/i }));
+    await screen.findByTestId('terminal-pane');
+    ssh.connect.mockClear();
+
+    await userEvent.click(screen.getByRole('button', { name: /show open connections \(1\)/i }));
+    expect(onShowOpen).toHaveBeenCalledTimes(1);
+    expect(ssh.connect).not.toHaveBeenCalled();
   });
 });

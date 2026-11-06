@@ -1,11 +1,11 @@
-# Grizord — Live Agent Session Monitor
+# Grid Agent — Live Agent Session Monitor
 
 **Date:** 2026-09-17
 **Status:** Approved design, ready for implementation planning
 
 ## Purpose
 
-Grizord is a local, single-user control room for Claude Agent SDK sessions. It
+Grid Agent is a local, single-user control room for Claude Agent SDK sessions. It
 answers one question first — *what are my agents doing right now?* — and gives
 the operator the controls needed to act on the answer: stop a session, steer it
 with a follow-up message, approve or deny a tool call, and resume or fork a past
@@ -43,7 +43,7 @@ against the official documentation rather than recalled:
    application keeps open.
 2. **Sessions persist to disk as the SDK's own transcripts** under
    `~/.claude/projects/<encoded-cwd>/*.jsonl`, and are resumable by ID on the
-   same machine. Grizord's database is therefore *derived* state, not the system of
+   same machine. Grid Agent's database is therefore *derived* state, not the system of
    record for conversation content.
 
 Every required control maps to a documented SDK mechanism:
@@ -62,7 +62,7 @@ Every required control maps to a documented SDK mechanism:
    flow, and the callback is skipped entirely. The SDK emits a one-time process
    warning with code `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED` when it detects this.
 
-Constraint 3 is load-bearing for Grizord and dictates the tool configuration below.
+Constraint 3 is load-bearing for Grid Agent and dictates the tool configuration below.
 Approving and denying tool calls from the dashboard is the product's core value;
 a configuration that silently auto-approves them produces an application that
 appears to work and never shows a permission card.
@@ -71,7 +71,7 @@ appears to work and never shows a permission card.
 
 - Sessions run with `permissionMode: "default"`. Never `bypassPermissions` or
   `acceptEdits`, both of which resolve calls before the callback.
-- **`allowedTools` is left unset.** Grizord does not pre-approve tools; that is the
+- **`allowedTools` is left unset.** Grid Agent does not pre-approve tools; that is the
   operator's job, live.
 - **`settingSources: []` is set explicitly.** This one is easy to miss and cost a
   Critical finding in review. When `settingSources` is *omitted*, the SDK loads
@@ -81,7 +81,7 @@ appears to work and never shows a permission card.
   so a bare tool name sitting in a settings file auto-approves that tool and
   `canUseTool` is never consulted. Guarding the `allowedTools` option alone leaves
   this door wide open, and the `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED` warning does not
-  fire for it — that warning only inspects the options Grizord passes.
+  fire for it — that warning only inspects the options Grid Agent passes.
   Tradeoff, accepted deliberately: `[]` also stops CLAUDE.md files from loading
   (loading them requires `'project'` in the list). Approve/deny is the product's
   core value, so isolation wins; a per-agent opt-in can come later if CLAUDE.md
@@ -122,7 +122,7 @@ HTTP API.
 web/  Next.js 15 App Router ──HTTP POST──▶ server/  Hono
                             ◀────SSE─────  ├─ SessionSupervisor  Map<id, LiveSession>
                                            ├─ EventBus           in-process
-                                           └─ SQLite             grizord.db
+                                           └─ SQLite             grid-agent.db
                                                   │
                                            @anthropic-ai/claude-agent-sdk
 ```
@@ -147,12 +147,12 @@ docs/     this spec and successors
 
 ## Data model
 
-SQLite (`better-sqlite3`), one file `grizord.db`.
+SQLite (`better-sqlite3`), one file `grid-agent.db`.
 
 ### Agent
 
 A reusable, saved configuration. Sessions are spawned from an agent, which is
-what makes Grizord more than a launcher for one-off prompts.
+what makes Grid Agent more than a launcher for one-off prompts.
 
 ```
 id               TEXT PK
@@ -178,7 +178,7 @@ One run of an agent. The row is the dashboard's source of truth: it is updated a
 events arrive so rendering the grid never requires replaying the event log.
 
 ```
-id                 TEXT PK           -- ULID, assigned by Grizord before the SDK's id exists
+id                 TEXT PK           -- ULID, assigned by Grid Agent before the SDK's id exists
 sdk_session_id     TEXT              -- captured from the init SystemMessage
 agent_id           TEXT NOT NULL REFERENCES agent(id)
 prompt             TEXT NOT NULL
@@ -274,7 +274,7 @@ exactly one place where "what is this agent doing right now" is decided.
 
 ### The permission park
 
-`canUseTool` returns a promise that Grizord holds. The session moves to
+`canUseTool` returns a promise that Grid Agent holds. The session moves to
 `awaiting_permission` and a `permission_request` event is emitted.
 
 **Parks are held in a `Map<requestId, Park>`, never a single field.** Claude
@@ -303,7 +303,7 @@ permanently:
    `interrupt()`. Interrupting without settling leaves the SDK awaiting a promise
    that nobody will resolve.
 
-The callback may stay pending indefinitely, which is exactly the behavior Grizord
+The callback may stay pending indefinitely, which is exactly the behavior Grid Agent
 wants: a session waits until the operator gets to it.
 
 ### Clarifying questions
@@ -322,7 +322,7 @@ return {
 };
 ```
 
-Grizord renders this as a question card with selectable options, putting the session
+Grid Agent renders this as a question card with selectable options, putting the session
 in `awaiting_input` rather than `awaiting_permission`. The same three unpark rules
 apply.
 
@@ -337,7 +337,7 @@ precisely what `options.resume` exists for.
 ## Event model and transport
 
 The consumer loop normalizes the wide, version-churning `SDKMessage` union once
-into a small `GrizordEvent` type:
+into a small `GridAgentEvent` type:
 
 ```
 assistant_text | tool_use | tool_result | permission_request
@@ -375,7 +375,7 @@ line** — so they never enter `listEvents` replay and never perturb a `seq` or 
 `Last-Event-ID` cursor.
 
 **Every park resolution is recorded.** When a park is settled by anything other
-than an operator decision — an abort, a stop, or a failing stream — Grizord still
+than an operator decision — an abort, a stop, or a failing stream — Grid Agent still
 appends a `permission_resolved` / `question_resolved` event with
 `decision: "deny"` and a reason. Without it, a replayed transcript ends on an
 unresolved `permission_request` and renders a permission card that can never be

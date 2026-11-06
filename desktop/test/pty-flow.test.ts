@@ -139,6 +139,28 @@ describe('PtyManager flow control', () => {
     expect(() => (pty as unknown as { emit(d: string): void }).emit('x'.repeat(500))).not.toThrow();
   });
 
+  /**
+   * The hole flow control opened. A tile going away only removed the renderer's
+   * own listener; main kept its subscription and kept counting bytes as in
+   * flight, with nothing left to acknowledge them. The shell paused at the high
+   * mark and stayed there — a terminal that takes keystrokes and never draws
+   * again, which looks exactly like a program that will not exit.
+   */
+  it('never strands a shell paused once the tile that fell behind is gone', () => {
+    const { manager, pty } = setup({ highWater: 100, lowWater: 40 });
+    const off = manager.onData('s1', () => {});
+
+    pty.emit('x'.repeat(500));          // renderer falls behind, shell pauses
+    expect(pty.paused).toBe(true);
+
+    off();                               // the tile closes without ever acking
+
+    expect(pty.paused).toBe(false);
+    // And it stays usable: more output must not re-pause against a dead debt.
+    pty.emit('x'.repeat(90));
+    expect(pty.paused).toBe(false);
+  });
+
   it('ignores an acknowledgement for a shell that is gone', () => {
     const { manager } = setup();
     expect(() => manager.ack('nope', 10)).not.toThrow();

@@ -48,6 +48,9 @@ await esbuild.build({
 });
 
 copyFileSync('../server/src/db/schema.sql', 'dist/schema.sql');
+// The window icon. The packaged .exe gets build/icon.ico from electron-builder;
+// this one is for `electron .` in development.
+copyFileSync('build/icon.png', 'dist/icon.png');
 console.log('copied schema.sql next to the bundle');
 
 // The packaged app has no repo around it, so the exported UI ships inside dist.

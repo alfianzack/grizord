@@ -1,4 +1,4 @@
-# Grizord — Project workspace layout
+# Grid Agent — Project workspace layout
 
 Rework the desktop window from a row of top-level tabs (Agent / Connection /
 Terminal / Editor) into a VS Code Agents-style layout: a sidebar of projects
@@ -20,7 +20,7 @@ Decided with the operator (2026-10-16):
 
 - **Sidebar lists projects** (folders). Each project shows its chats under it.
 - **A chat is an agent CLI running in a terminal in the project's folder** —
-  not Grizord's SDK chat view. The CLI's own prompts and permissions happen in
+  not Grid Agent's SDK chat view. The CLI's own prompts and permissions happen in
   the terminal.
 - **Agent picker on the new-chat screen.** Only **Claude** (`claude` CLI) now;
   Codex, Cursor, Copilot CLIs are expected later, so the picker is a list from
@@ -46,7 +46,7 @@ Decided with the operator (2026-10-16):
 
 - Resuming chats across restarts (`claude --resume`). Explicitly not wanted.
 - Remote projects (chat/editor over SSH).
-- Driving the CLI from Grizord (sending prompts, parsing its output).
+- Driving the CLI from Grid Agent (sending prompts, parsing its output).
 - Adding Codex/Cursor/Copilot now — only the slot for them.
 
 ## Anti-goals
@@ -64,9 +64,9 @@ Decided with the operator (2026-10-16):
 ## Layout
 
 ```
-┌ Sidebar ──────────────┬ grizord   [Chat 1] [Editor] [Terminal] ─────────┐
+┌ Sidebar ──────────────┬ grid-agent   [Chat 1] [Editor] [Terminal] ─────────┐
 │ PROJECTS  + Open folder│                                                │
-│ ▾ grizord              │   (active tab content)                         │
+│ ▾ grid-agent              │   (active tab content)                         │
 │    ● Claude · Chat 1   │                                                │
 │    ● Claude · Chat 2   │                                                │
 │    + New chat          │                                                │
@@ -117,7 +117,7 @@ Decided with the operator (2026-10-16):
 
 ## Main process
 
-- **Projects** persist in `grizord.db`. Reuse `editor_root` for the folder →
+- **Projects** persist in `grid-agent.db`. Reuse `editor_root` for the folder →
   id mapping (so the Editor gets its root id for free) and add a `project`
   table (`root_id`, `position`, `added_at`) for what the sidebar lists.
   *My call; the builder may fold it differently as long as the renderer only
@@ -142,8 +142,8 @@ Decided with the operator (2026-10-16):
 - Replace the `tabs.ts` model with a workspace model: `selected` (project +
   view, connection, or agents), per-project `{ activeView, chats[], terminalIds[] }`,
   last-used view per project. Layout UI state stays in localStorage
-  (`grizord.workspace.v1`); projects themselves come from main.
-- **Migration from `grizord.tabs.v2`**: each Editor tab's root becomes a
+  (`grid-agent.workspace.v1`); projects themselves come from main.
+- **Migration from `grid-agent.tabs.v2`**: each Editor tab's root becomes a
   project; everything else in the old layout is dropped (its shells are gone
   after a restart anyway). Leave the old key in place, as v1 → v2 did.
 - Live-shell reconciliation (`reconcileTerminals`) still applies: any shell

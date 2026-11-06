@@ -1,10 +1,10 @@
 'use client';
 
-import type { GrizordEvent } from '@grizord/shared';
+import type { GridAgentEvent } from '@grid-agent/shared';
 import { ToolCallCard } from './ToolCallCard';
 
-export function Transcript({ events, liveText }: { events: GrizordEvent[]; liveText: string }) {
-  const resultFor = new Map<string, GrizordEvent>();
+export function Transcript({ events, liveText }: { events: GridAgentEvent[]; liveText: string }) {
+  const resultFor = new Map<string, GridAgentEvent>();
   for (const e of events) {
     if (e.type === 'tool_result') resultFor.set(String(e.payload.toolUseId), e);
   }

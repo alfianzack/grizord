@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { Database } from 'better-sqlite3';
-import type { GrizordEvent, SessionSummary } from '@grizord/shared';
+import type { GridAgentEvent, SessionSummary } from '@grid-agent/shared';
 import { listEvents } from '../db/events.ts';
 import { getSession } from '../db/sessions.ts';
 import { summariesWithPending } from '../summaries.ts';
@@ -66,7 +66,7 @@ export function streamRoutes(db: Database, bus: Bus, supervisor: Supervisor): Ho
         for (const e of listEvents(db, id, after)) {
           controller.enqueue(encoder.encode(frame(e.seq, e)));
         }
-        off = bus.onEvent(id, (e: GrizordEvent) => {
+        off = bus.onEvent(id, (e: GridAgentEvent) => {
           // Partial messages are live-only: never persisted, so never replayed
           // and never carrying an id that a Last-Event-ID cursor could land on.
           if (e.type === 'stream_event') {

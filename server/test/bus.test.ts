@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Bus } from '../src/bus.ts';
-import type { GrizordEvent, SessionSummary } from '@grizord/shared';
+import type { GridAgentEvent, SessionSummary } from '@grid-agent/shared';
 
-const event: GrizordEvent = { seq: 1, ts: 0, type: 'assistant_text', payload: { text: 'hi' } };
+const event: GridAgentEvent = { seq: 1, ts: 0, type: 'assistant_text', payload: { text: 'hi' } };
 
 describe('Bus', () => {
   it('delivers events only to subscribers of that session', () => {

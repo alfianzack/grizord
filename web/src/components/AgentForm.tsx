@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import type { Agent, NewAgent, PermissionMode } from '@grizord/shared';
+import type { Agent, NewAgent, PermissionMode } from '@grid-agent/shared';
 
 const FIELD =
   'w-full rounded border border-[var(--color-border)] bg-transparent px-3 py-2 text-sm';

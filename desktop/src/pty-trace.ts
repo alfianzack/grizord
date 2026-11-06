@@ -1,7 +1,7 @@
 /**
  * A raw dump of what every shell sends the UI.
  *
- * Diagnostic only, and off unless `GRIZORD_TRACE_PTY` is set — it writes
+ * Diagnostic only, and off unless `GRID_AGENT_TRACE_PTY` is set — it writes
  * everything a terminal produces to disk, including whatever you type into one
  * and anything a program prints back.
  *
@@ -56,12 +56,12 @@ export interface PtyTrace {
  * tracing, and a buffered writer loses the last and most interesting bytes.
  */
 export function openPtyTrace(dir: string, env: NodeJS.ProcessEnv = process.env): PtyTrace | null {
-  if (!env.GRIZORD_TRACE_PTY) return null;
+  if (!env.GRID_AGENT_TRACE_PTY) return null;
 
   const path = join(dir, `pty-trace-${new Date().toISOString().replace(/[:.]/g, '-')}.log`);
   try {
     mkdirSync(dir, { recursive: true });
-    appendFileSync(path, `# grizord pty trace — opened ${new Date().toISOString()}\n`);
+    appendFileSync(path, `# grid-agent pty trace — opened ${new Date().toISOString()}\n`);
   } catch {
     return null; // a diagnostic must never be the reason the app fails to start
   }

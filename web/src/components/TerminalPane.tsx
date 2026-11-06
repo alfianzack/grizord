@@ -66,7 +66,7 @@ export function TerminalPane({
         fontSize: 12,
         cursorBlink: true,
         scrollback: 5000,
-        // Independent of the Grizord theme: terminal colour is its own setting.
+        // Independent of the Grid Agent theme: terminal colour is its own setting.
         theme: xtermTheme(schemeById(loadSchemeId())),
       });
       const fit = new FitAddon();

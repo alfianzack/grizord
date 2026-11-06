@@ -1,14 +1,14 @@
-# Grizord Backend Control Plane Implementation Plan
+# Grid Agent Backend Control Plane Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build the Grizord backend — an HTTP + SSE control plane that spawns Claude Agent SDK sessions, streams their activity live, and lets an operator stop, message, approve/deny and resume/fork them.
+**Goal:** Build the Grid Agent backend — an HTTP + SSE control plane that spawns Claude Agent SDK sessions, streams their activity live, and lets an operator stop, message, approve/deny and resume/fork them.
 
-**Architecture:** A long-lived Node process owns a `Map<sessionId, LiveSession>`. Each live session holds a `PushQueue` feeding `query()`'s prompt iterable, the `Query` handle, and any parked permission promise. A single consumer loop per session normalizes `SDKMessage` into `GrizordEvent`, writes SQLite, and publishes to an in-process bus that SSE endpoints drain. The SDK's `query` function is injected so the whole supervisor is testable against a `FakeQuery` with no API spend.
+**Architecture:** A long-lived Node process owns a `Map<sessionId, LiveSession>`. Each live session holds a `PushQueue` feeding `query()`'s prompt iterable, the `Query` handle, and any parked permission promise. A single consumer loop per session normalizes `SDKMessage` into `GridAgentEvent`, writes SQLite, and publishes to an in-process bus that SSE endpoints drain. The SDK's `query` function is injected so the whole supervisor is testable against a `FakeQuery` with no API spend.
 
 **Tech Stack:** TypeScript (Node 24), Hono, better-sqlite3, Vitest, `@anthropic-ai/claude-agent-sdk`. npm workspaces (pnpm is not installed on this machine).
 
-**Spec:** `docs/superpowers/specs/2026-09-17-grizord-agent-monitoring-design.md`
+**Spec:** `docs/superpowers/specs/2026-09-17-grid-agent-agent-monitoring-design.md`
 
 ## Global Constraints
 
@@ -38,7 +38,7 @@ server/
     db/agents.ts                agent repository
     db/sessions.ts              session repository
     db/events.ts                event log repository
-    normalize.ts                SDKMessage -> GrizordEvent
+    normalize.ts                SDKMessage -> GridAgentEvent
     live-session.ts             one running session: queue, query handle, park
     supervisor.ts               Map<id, LiveSession>, lifecycle, restart recovery
     bus.ts                      in-process event bus
@@ -63,12 +63,12 @@ server/
 
 **Interfaces:**
 - Consumes: nothing.
-- Produces: `SessionState`, `GrizordEventType`, `GrizordEvent`, `Agent`, `NewAgent`, `Session`, `SessionSummary` from `@grizord/shared`.
+- Produces: `SessionState`, `GridAgentEventType`, `GridAgentEvent`, `Agent`, `NewAgent`, `Session`, `SessionSummary` from `@grid-agent/shared`.
 
 - [ ] **Step 1: Initialize the repository and workspace root**
 
 ```bash
-cd /c/Users/alfia/Documents/fahmi/project/produk/grizord
+cd /c/Users/alfia/Documents/fahmi/project/produk/grid-agent
 git init
 ```
 
@@ -86,7 +86,7 @@ Create `package.json`:
 
 ```json
 {
-  "name": "grizord",
+  "name": "grid-agent",
   "private": true,
   "type": "module",
   "workspaces": ["shared", "server"],
@@ -102,7 +102,7 @@ Create `shared/package.json`:
 
 ```json
 {
-  "name": "@grizord/shared",
+  "name": "@grid-agent/shared",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -127,7 +127,7 @@ export type PermissionMode = 'default' | 'plan';
 
 export type SessionOrigin = 'new' | 'resumed' | 'forked';
 
-export type GrizordEventType =
+export type GridAgentEventType =
   | 'assistant_text'
   | 'tool_use'
   | 'tool_result'
@@ -139,10 +139,10 @@ export type GrizordEventType =
   | 'state'
   | 'error';
 
-export interface GrizordEvent {
+export interface GridAgentEvent {
   seq: number;
   ts: number;
-  type: GrizordEventType;
+  type: GridAgentEventType;
   payload: Record<string, unknown>;
 }
 
@@ -202,7 +202,7 @@ Create `server/package.json`:
 
 ```json
 {
-  "name": "@grizord/server",
+  "name": "@grid-agent/server",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -213,7 +213,7 @@ Create `server/package.json`:
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "latest",
     "@hono/node-server": "^1.13.0",
-    "@grizord/shared": "*",
+    "@grid-agent/shared": "*",
     "better-sqlite3": "^11.5.0",
     "hono": "^4.6.0",
     "ulid": "^2.3.0"
@@ -261,7 +261,7 @@ Create `server/test/types.test.ts`:
 
 ```ts
 import { describe, it, expect } from 'vitest';
-import type { SessionState } from '@grizord/shared';
+import type { SessionState } from '@grid-agent/shared';
 
 describe('shared types', () => {
   it('exposes the documented session states', () => {
@@ -282,7 +282,7 @@ describe('shared types', () => {
 - [ ] **Step 5: Install and run the test**
 
 Run: `npm install && npm test`
-Expected: PASS, 1 test. If `@grizord/shared` fails to resolve, confirm the `workspaces` array in the root `package.json` lists both packages and re-run `npm install`.
+Expected: PASS, 1 test. If `@grid-agent/shared` fails to resolve, confirm the `workspaces` array in the root `package.json` lists both packages and re-run `npm install`.
 
 - [ ] **Step 6: Commit**
 
@@ -444,7 +444,7 @@ git commit -m "feat: add PushQueue, the iterable that keeps a session's query op
 - Test: `server/test/agents.test.ts`
 
 **Interfaces:**
-- Consumes: `Agent`, `NewAgent`, `PermissionMode` from `@grizord/shared`.
+- Consumes: `Agent`, `NewAgent`, `PermissionMode` from `@grid-agent/shared`.
 - Produces: `openDb(path: string): Database`, and from `agents.ts`: `createAgent(db, input: NewAgent): Agent`, `listAgents(db): Agent[]`, `getAgent(db, id: string): Agent | null`, `updateAgent(db, id: string, input: NewAgent): Agent`, `deleteAgent(db, id: string): void`.
 
 - [ ] **Step 1: Write the failing test**
@@ -456,7 +456,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import type { Database } from 'better-sqlite3';
 import { openDb } from '../src/db/index.ts';
 import { createAgent, listAgents, getAgent, updateAgent, deleteAgent } from '../src/db/agents.ts';
-import type { NewAgent } from '@grizord/shared';
+import type { NewAgent } from '@grid-agent/shared';
 
 const input: NewAgent = {
   name: 'test-fixer',
@@ -590,7 +590,7 @@ Create `server/src/db/agents.ts`:
 ```ts
 import type { Database } from 'better-sqlite3';
 import { ulid } from 'ulid';
-import type { Agent, NewAgent } from '@grizord/shared';
+import type { Agent, NewAgent } from '@grid-agent/shared';
 
 interface Row {
   id: string;
@@ -684,8 +684,8 @@ git commit -m "feat: add SQLite schema and agent repository"
 - Test: `server/test/sessions.test.ts`
 
 **Interfaces:**
-- Consumes: `openDb`, `createAgent`; `Session`, `SessionSummary`, `SessionState`, `GrizordEvent` from `@grizord/shared`.
-- Produces: from `sessions.ts`: `createSession(db, input: NewSessionRow): Session`, `getSession(db, id): Session | null`, `listSessionSummaries(db): SessionSummary[]`, `patchSession(db, id, patch: Partial<Session>): void`, `findStaleSessions(db): Session[]`. From `events.ts`: `appendEvent(db, sessionId, type, payload): GrizordEvent`, `listEvents(db, sessionId, afterSeq): GrizordEvent[]`.
+- Consumes: `openDb`, `createAgent`; `Session`, `SessionSummary`, `SessionState`, `GridAgentEvent` from `@grid-agent/shared`.
+- Produces: from `sessions.ts`: `createSession(db, input: NewSessionRow): Session`, `getSession(db, id): Session | null`, `listSessionSummaries(db): SessionSummary[]`, `patchSession(db, id, patch: Partial<Session>): void`, `findStaleSessions(db): Session[]`. From `events.ts`: `appendEvent(db, sessionId, type, payload): GridAgentEvent`, `listEvents(db, sessionId, afterSeq): GridAgentEvent[]`.
 - `NewSessionRow` is exported from `sessions.ts` as `{ agentId, prompt, cwd, parentSessionId, origin }`.
 
 - [ ] **Step 1: Write the failing test**
@@ -701,7 +701,7 @@ import {
   createSession, getSession, listSessionSummaries, patchSession, findStaleSessions,
 } from '../src/db/sessions.ts';
 import { appendEvent, listEvents } from '../src/db/events.ts';
-import type { NewAgent } from '@grizord/shared';
+import type { NewAgent } from '@grid-agent/shared';
 
 const agentInput: NewAgent = {
   name: 'test-fixer', description: null, cwd: '/proj', systemPrompt: null,
@@ -792,7 +792,7 @@ Create `server/src/db/sessions.ts`:
 ```ts
 import type { Database } from 'better-sqlite3';
 import { ulid } from 'ulid';
-import type { Session, SessionSummary, SessionOrigin } from '@grizord/shared';
+import type { Session, SessionSummary, SessionOrigin } from '@grid-agent/shared';
 
 export interface NewSessionRow {
   agentId: string;
@@ -890,14 +890,14 @@ Create `server/src/db/events.ts`:
 
 ```ts
 import type { Database } from 'better-sqlite3';
-import type { GrizordEvent, GrizordEventType } from '@grizord/shared';
+import type { GridAgentEvent, GridAgentEventType } from '@grid-agent/shared';
 
 export function appendEvent(
   db: Database,
   sessionId: string,
-  type: GrizordEventType,
+  type: GridAgentEventType,
   payload: Record<string, unknown>,
-): GrizordEvent {
+): GridAgentEvent {
   const row = db.prepare(
     'SELECT COALESCE(MAX(seq), 0) AS max FROM event WHERE session_id = ?',
   ).get(sessionId) as { max: number };
@@ -909,14 +909,14 @@ export function appendEvent(
   return { seq, ts, type, payload };
 }
 
-export function listEvents(db: Database, sessionId: string, afterSeq: number): GrizordEvent[] {
+export function listEvents(db: Database, sessionId: string, afterSeq: number): GridAgentEvent[] {
   const rows = db.prepare(
     'SELECT seq, ts, type, payload FROM event WHERE session_id = ? AND seq > ? ORDER BY seq',
   ).all(sessionId, afterSeq) as Array<{ seq: number; ts: number; type: string; payload: string }>;
   return rows.map((r) => ({
     seq: r.seq,
     ts: r.ts,
-    type: r.type as GrizordEventType,
+    type: r.type as GridAgentEventType,
     payload: JSON.parse(r.payload) as Record<string, unknown>,
   }));
 }
@@ -945,8 +945,8 @@ Isolates the one wide, version-churning SDK type behind a small internal event t
 - Test: `server/test/normalize.test.ts`
 
 **Interfaces:**
-- Consumes: `GrizordEventType` from `@grizord/shared`.
-- Produces: `normalize(msg: unknown): NormalizedEvent[]` where `NormalizedEvent = { type: GrizordEventType; payload: Record<string, unknown>; activity?: string | null; patch?: SessionPatch }` and `SessionPatch = { sdkSessionId?, turns?, inputTokens?, outputTokens?, costUsd? }`. Both types are exported from `normalize.ts`.
+- Consumes: `GridAgentEventType` from `@grid-agent/shared`.
+- Produces: `normalize(msg: unknown): NormalizedEvent[]` where `NormalizedEvent = { type: GridAgentEventType; payload: Record<string, unknown>; activity?: string | null; patch?: SessionPatch }` and `SessionPatch = { sdkSessionId?, turns?, inputTokens?, outputTokens?, costUsd? }`. Both types are exported from `normalize.ts`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1047,7 +1047,7 @@ Expected: FAIL — cannot find module `../src/normalize.ts`.
 Create `server/src/normalize.ts`:
 
 ```ts
-import type { GrizordEventType } from '@grizord/shared';
+import type { GridAgentEventType } from '@grid-agent/shared';
 
 export interface SessionPatch {
   sdkSessionId?: string;
@@ -1058,7 +1058,7 @@ export interface SessionPatch {
 }
 
 export interface NormalizedEvent {
-  type: GrizordEventType;
+  type: GridAgentEventType;
   payload: Record<string, unknown>;
   activity?: string | null;
   patch?: SessionPatch;
@@ -1316,8 +1316,8 @@ git commit -m "feat: add injectable SDK seam and FakeQuery test driver"
 - Test: `server/test/bus.test.ts`
 
 **Interfaces:**
-- Consumes: `GrizordEvent`, `SessionSummary` from `@grizord/shared`.
-- Produces: `class Bus` with `publishEvent(sessionId: string, event: GrizordEvent): void`, `publishSummary(summary: SessionSummary): void`, `onEvent(sessionId, fn: (e: GrizordEvent) => void): () => void`, `onSummary(fn: (s: SessionSummary) => void): () => void`. Both `on*` methods return an unsubscribe function.
+- Consumes: `GridAgentEvent`, `SessionSummary` from `@grid-agent/shared`.
+- Produces: `class Bus` with `publishEvent(sessionId: string, event: GridAgentEvent): void`, `publishSummary(summary: SessionSummary): void`, `onEvent(sessionId, fn: (e: GridAgentEvent) => void): () => void`, `onSummary(fn: (s: SessionSummary) => void): () => void`. Both `on*` methods return an unsubscribe function.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1326,9 +1326,9 @@ Create `server/test/bus.test.ts`:
 ```ts
 import { describe, it, expect, vi } from 'vitest';
 import { Bus } from '../src/bus.ts';
-import type { GrizordEvent, SessionSummary } from '@grizord/shared';
+import type { GridAgentEvent, SessionSummary } from '@grid-agent/shared';
 
-const event: GrizordEvent = { seq: 1, ts: 0, type: 'assistant_text', payload: { text: 'hi' } };
+const event: GridAgentEvent = { seq: 1, ts: 0, type: 'assistant_text', payload: { text: 'hi' } };
 
 describe('Bus', () => {
   it('delivers events only to subscribers of that session', () => {
@@ -1384,9 +1384,9 @@ Expected: FAIL — cannot find module `../src/bus.ts`.
 Create `server/src/bus.ts`:
 
 ```ts
-import type { GrizordEvent, SessionSummary } from '@grizord/shared';
+import type { GridAgentEvent, SessionSummary } from '@grid-agent/shared';
 
-type EventFn = (e: GrizordEvent) => void;
+type EventFn = (e: GridAgentEvent) => void;
 type SummaryFn = (s: SessionSummary) => void;
 
 export class Bus {
@@ -1411,7 +1411,7 @@ export class Bus {
     return () => { this.#summaries.delete(fn); };
   }
 
-  publishEvent(sessionId: string, event: GrizordEvent): void {
+  publishEvent(sessionId: string, event: GridAgentEvent): void {
     for (const fn of this.#events.get(sessionId) ?? []) {
       try { fn(event); } catch { /* a bad subscriber must not break the session */ }
     }
@@ -1463,7 +1463,7 @@ import { listEvents } from '../src/db/events.ts';
 import { Bus } from '../src/bus.ts';
 import { LiveSession } from '../src/live-session.ts';
 import { makeFakeQueryFn, type FakeQuery } from './fake-query.ts';
-import type { Agent, NewAgent } from '@grizord/shared';
+import type { Agent, NewAgent } from '@grid-agent/shared';
 
 const agentInput: NewAgent = {
   name: 'test-fixer', description: null, cwd: '/proj', systemPrompt: 'be careful',
@@ -1618,7 +1618,7 @@ Create `server/src/live-session.ts`:
 
 ```ts
 import type { Database } from 'better-sqlite3';
-import type { Agent, GrizordEvent, GrizordEventType, SessionState, SessionSummary } from '@grizord/shared';
+import type { Agent, GridAgentEvent, GridAgentEventType, SessionState, SessionSummary } from '@grid-agent/shared';
 import { PushQueue } from './push-queue.ts';
 import { normalize } from './normalize.ts';
 import { appendEvent } from './db/events.ts';
@@ -1719,8 +1719,8 @@ export class LiveSession {
     }
   }
 
-  #record(type: GrizordEventType, payload: Record<string, unknown>): void {
-    const event: GrizordEvent = appendEvent(this.#deps.db, this.sessionId, type, payload);
+  #record(type: GridAgentEventType, payload: Record<string, unknown>): void {
+    const event: GridAgentEvent = appendEvent(this.#deps.db, this.sessionId, type, payload);
     this.#deps.bus.publishEvent(this.sessionId, event);
     this.#publishSummary();
   }
@@ -1801,7 +1801,7 @@ import { listEvents } from '../src/db/events.ts';
 import { Bus } from '../src/bus.ts';
 import { LiveSession } from '../src/live-session.ts';
 import { makeFakeQueryFn, type FakeQuery } from './fake-query.ts';
-import type { Agent, NewAgent } from '@grizord/shared';
+import type { Agent, NewAgent } from '@grid-agent/shared';
 
 type CanUseTool = (
   toolName: string,
@@ -2094,7 +2094,7 @@ import { createSession, getSession, patchSession } from '../src/db/sessions.ts';
 import { Bus } from '../src/bus.ts';
 import { Supervisor } from '../src/supervisor.ts';
 import { makeFakeQueryFn, type FakeQuery } from './fake-query.ts';
-import type { NewAgent } from '@grizord/shared';
+import type { NewAgent } from '@grid-agent/shared';
 
 const agentInput: NewAgent = {
   name: 'test-fixer', description: null, cwd: '/proj/default', systemPrompt: null,
@@ -2199,7 +2199,7 @@ Create `server/src/supervisor.ts`:
 
 ```ts
 import type { Database } from 'better-sqlite3';
-import type { Session } from '@grizord/shared';
+import type { Session } from '@grid-agent/shared';
 import { getAgent } from './db/agents.ts';
 import { createSession, getSession, patchSession, findStaleSessions } from './db/sessions.ts';
 import { appendEvent } from './db/events.ts';
@@ -2329,7 +2329,7 @@ Routes:
 | POST | `/api/sessions/:id/permission` | `{ decision, message? }` | 204 |
 | POST | `/api/sessions/:id/question` | `{ answers }` | 204 |
 | GET | `/api/stream` | — | SSE of `SessionSummary` |
-| GET | `/api/sessions/:id/stream` | `?after=<seq>` | SSE of `GrizordEvent` |
+| GET | `/api/sessions/:id/stream` | `?after=<seq>` | SSE of `GridAgentEvent` |
 
 - [ ] **Step 1: Write the failing test**
 
@@ -2344,7 +2344,7 @@ import { Bus } from '../src/bus.ts';
 import { Supervisor } from '../src/supervisor.ts';
 import { createApp } from '../src/app.ts';
 import { makeFakeQueryFn, type FakeQuery } from './fake-query.ts';
-import type { NewAgent } from '@grizord/shared';
+import type { NewAgent } from '@grid-agent/shared';
 
 const agentInput: NewAgent = {
   name: 'test-fixer', description: null, cwd: '/proj', systemPrompt: null,
@@ -2478,7 +2478,7 @@ Create `server/src/routes/agents.ts`:
 ```ts
 import { Hono } from 'hono';
 import type { Database } from 'better-sqlite3';
-import type { NewAgent } from '@grizord/shared';
+import type { NewAgent } from '@grid-agent/shared';
 import { createAgent, listAgents, getAgent, updateAgent, deleteAgent } from '../db/agents.ts';
 
 const ALLOWED_MODES = ['default', 'plan'];
@@ -2611,7 +2611,7 @@ Create `server/src/routes/stream.ts`:
 ```ts
 import { Hono } from 'hono';
 import type { Database } from 'better-sqlite3';
-import type { GrizordEvent, SessionSummary } from '@grizord/shared';
+import type { GridAgentEvent, SessionSummary } from '@grid-agent/shared';
 import { listEvents } from '../db/events.ts';
 import { listSessionSummaries, getSession } from '../db/sessions.ts';
 import type { Bus } from '../bus.ts';
@@ -2662,7 +2662,7 @@ export function streamRoutes(db: Database, bus: Bus): Hono {
         for (const e of listEvents(db, id, after)) {
           controller.enqueue(encoder.encode(frame(e.seq, e)));
         }
-        const off = bus.onEvent(id, (e: GrizordEvent) => {
+        const off = bus.onEvent(id, (e: GridAgentEvent) => {
           if (e.seq <= after) return;
           controller.enqueue(encoder.encode(frame(e.seq, e)));
         });
@@ -2715,14 +2715,14 @@ import { Supervisor } from './supervisor.ts';
 import { createApp } from './app.ts';
 import { realQuery } from './sdk.ts';
 
-const db = openDb(process.env.GRIZORD_DB ?? 'grizord.db');
+const db = openDb(process.env.GRID_AGENT_DB ?? 'grid-agent.db');
 const bus = new Bus();
 const supervisor = new Supervisor(db, bus, realQuery);
 
 const recovered = supervisor.recoverStaleSessions();
 if (recovered) console.log(`Marked ${recovered} stale session(s) as interrupted.`);
 
-// The SDK warns once if it thinks canUseTool is shadowed. Grizord never sets
+// The SDK warns once if it thinks canUseTool is shadowed. Grid Agent never sets
 // allowedTools, so this should not fire; log it loudly if it ever does.
 process.on('warning', (w: Error & { code?: string }) => {
   if (w.code === 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED') {
@@ -2732,7 +2732,7 @@ process.on('warning', (w: Error & { code?: string }) => {
 
 const port = Number(process.env.PORT ?? 8787);
 serve({ fetch: createApp({ db, bus, supervisor }).fetch, port });
-console.log(`Grizord backend listening on http://localhost:${port}`);
+console.log(`Grid Agent backend listening on http://localhost:${port}`);
 ```
 
 - [ ] **Step 7: Run the test to verify it passes**
@@ -2795,7 +2795,7 @@ import { Bus } from '../src/bus.ts';
 import { Supervisor } from '../src/supervisor.ts';
 import { realQuery } from '../src/sdk.ts';
 
-const workdir = mkdtempSync(join(tmpdir(), 'grizord-smoke-'));
+const workdir = mkdtempSync(join(tmpdir(), 'grid-agent-smoke-'));
 const db = openDb(':memory:');
 const bus = new Bus();
 const supervisor = new Supervisor(db, bus, realQuery);
@@ -2809,7 +2809,7 @@ bus.onEvent('', () => {});
 
 const session = supervisor.start({
   agentId: agent.id,
-  prompt: 'Reply with exactly the word GRIZORD and nothing else. Do not use any tools.',
+  prompt: 'Reply with exactly the word GRIDAGENT and nothing else. Do not use any tools.',
 });
 
 console.log(`Started session ${session.id} in ${workdir}`);

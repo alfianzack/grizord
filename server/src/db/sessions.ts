@@ -1,6 +1,6 @@
 import type { Database } from 'better-sqlite3';
 import { ulid } from 'ulid';
-import type { Session, SessionSummary, SessionState, SessionOrigin } from '@grizord/shared';
+import type { Session, SessionSummary, SessionState, SessionOrigin } from '@grid-agent/shared';
 
 export interface NewSessionRow {
   agentId: string;

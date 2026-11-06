@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import './globals.css';
 import { Providers } from './providers';
 
-export const metadata = { title: 'Grizord', description: 'Agent session control room' };
+export const metadata = { title: 'Grid Agent', description: 'Agent session control room' };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

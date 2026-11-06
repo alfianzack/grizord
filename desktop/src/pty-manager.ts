@@ -81,7 +81,15 @@ interface LiveShell {
   paused: boolean;
 }
 
-const DEFAULT_MAX_SHELLS = 12;
+/**
+ * One pool for everything: local terminals across every tab and every SSH pane
+ * in the Connection tab draw on the same number. Twelve read as generous per
+ * tab and was not generous overall — a couple of project tabs and a few remote
+ * shells reached it during ordinary work, and since nothing in the UI lists the
+ * pool, "close a tile before starting another" pointed at tiles that were not
+ * necessarily on screen.
+ */
+const DEFAULT_MAX_SHELLS = 24;
 const DEFAULT_SCROLLBACK = 200_000;
 
 /**
@@ -138,6 +146,21 @@ export class PtyManager {
     if (!cwd) throw new Error('a terminal needs a working directory');
     this.ensureRoom();
     this.#spawnInto(terminalId, cwd, true);
+  }
+
+  /**
+   * An agent CLI in a terminal: the normal shell, with the program typed into it.
+   *
+   * Going through the shell rather than spawning the program directly means that
+   * when the CLI exits the operator is left at a prompt in the folder. As with
+   * `createTerminal`, main supplies both cwd and program — never the renderer.
+   */
+  createChat(chatId: string, cwd: string, program: string): void {
+    if (this.#shells.has(chatId)) return;
+    if (!cwd) throw new Error('a chat needs a working directory');
+    this.ensureRoom();
+    this.#spawnInto(chatId, cwd, true);
+    this.#shells.get(chatId)?.pty.write(program + '\r');
   }
 
   /** Respawn a shell the operator exited, in the same directory. */

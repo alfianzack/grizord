@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { Connection } from '@grizord/shared';
+import type { Connection } from '@grid-agent/shared';
 import {
   emptyDraft, draftFrom, validateDraft, toInput,
 } from '@/lib/connections';

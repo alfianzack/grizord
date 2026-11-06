@@ -11,7 +11,7 @@ export type PermissionMode = 'default' | 'plan';
 
 export type SessionOrigin = 'new' | 'resumed' | 'forked';
 
-export type GrizordEventType =
+export type GridAgentEventType =
   | 'assistant_text'
   | 'tool_use'
   | 'tool_result'
@@ -28,10 +28,10 @@ export type GrizordEventType =
    */
   | 'stream_event';
 
-export interface GrizordEvent {
+export interface GridAgentEvent {
   seq: number;
   ts: number;
-  type: GrizordEventType;
+  type: GridAgentEventType;
   payload: Record<string, unknown>;
 }
 
@@ -143,4 +143,76 @@ export interface ConnectionInput {
    * replaces it. There is no way to read the current one back.
    */
   password?: string;
+}
+
+// ---------------------------------------------------------------- editor
+
+/** A folder opened in an Editor tab. The renderer holds only the id. */
+export interface EditorRoot {
+  id: string;
+  path: string;
+  /** False when the folder was moved or deleted since it was picked. */
+  exists: boolean;
+}
+
+/** A folder pinned in the sidebar. `id` is the editor-root id. */
+export interface Project {
+  id: string;
+  /** The folder's last path segment. */
+  name: string;
+  path: string;
+  /** False when the folder was moved or deleted since it was added. */
+  exists: boolean;
+}
+
+/**
+ * An agent CLI a chat can run in its terminal. Named "chat agent" because
+ * `Agent` and `listAgents` already mean Claude Agent SDK agents.
+ */
+export interface ChatAgent {
+  id: string;
+  label: string;
+  /** False when the CLI is not on PATH. */
+  installed: boolean;
+}
+
+export interface EditorEntry {
+  /** Relative to the root, always with forward slashes. */
+  path: string;
+  name: string;
+  isDir: boolean;
+}
+
+export interface EditorFile {
+  content: string;
+  mtimeMs: number;
+  eol: '\n' | '\r\n';
+}
+
+export type EditorWriteResult =
+  | { conflict: false; mtimeMs: number }
+  | { conflict: true };
+
+export interface EditorSearchOptions {
+  matchCase?: boolean;
+  wholeWord?: boolean;
+  regex?: boolean;
+  /** Comma-separated: `*.ts, src/**` style globs, or plain text a path must contain. Empty = every file. */
+  include?: string;
+  exclude?: string;
+}
+
+export interface EditorSearchHit {
+  /** 1-based, as Monaco counts. */
+  line: number;
+  column: number;
+  length: number;
+  /** The matching line, trimmed to a readable width. */
+  preview: string;
+}
+
+export interface EditorSearchResult {
+  files: Array<{ path: string; hits: EditorSearchHit[] }>;
+  /** True when a cap cut the search short. */
+  truncated: boolean;
 }

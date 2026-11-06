@@ -20,9 +20,18 @@ import {
   ensureConnectionTable, listConnections, createConnection,
   updateConnection, deleteConnection,
 } from './db/connections.js';
+import { ensureEditorRootTable, addEditorRoot, getEditorRoot } from './db/editor-roots.js';
+import { ensureProjectTable, listProjects, addProject, removeProject } from './db/projects.js';
+import { listChatAgents } from './chat-agents.js';
+import * as workspace from './workspace-service.js';
+import * as editorFs from './fs-service.js';
+import { UnsavedGuard } from './unsaved-guard.js';
 import { connectSsh } from './ssh.js';
 import { connectConnection } from './ssh-service.js';
-import type { ConnectionInput } from '@grizord/shared';
+import {
+  migrateUserData, renameStorageKeys, storageWriteScript, DB_FILE, ORIGIN, LEGACY_ORIGIN,
+} from './legacy-migration.js';
+import type { ConnectionInput, EditorSearchOptions } from '@grid-agent/shared';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 
@@ -44,7 +53,10 @@ const cwdBySession = new Map<string, string>();
  */
 const subs = new SubscriptionRegistry();
 
-/** Set only when GRIZORD_TRACE_PTY is on. See `pty-trace.ts`. */
+/** Unsaved Editor files, as the renderer last reported them. */
+const unsaved = new UnsavedGuard();
+
+/** Set only when GRID_AGENT_TRACE_PTY is on. See `pty-trace.ts`. */
 let trace: ReturnType<typeof openPtyTrace> = null;
 
 function defaultShell(): string {
@@ -78,6 +90,10 @@ function uiRoot(): string {
 function registerUiProtocol(root: string) {
   protocol.handle('app', async (request) => {
     const url = new URL(request.url);
+    // An empty page, used only to reach an origin's localStorage. See carryLocalStorage.
+    if (url.pathname === '/__blank') {
+      return new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } });
+    }
     let rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
     if (rel === '') rel = 'index.html';
     if (!rel.includes('.')) rel = `${rel}.html`; // /grid -> grid.html
@@ -86,6 +102,28 @@ function registerUiProtocol(root: string) {
     if (!existsSync(target)) return new Response('not found', { status: 404 });
     return net.fetch(pathToFileURL(target).href);
   });
+}
+
+/**
+ * Moves the old app://grizord localStorage (theme, terminal colours, workspace)
+ * to app://grid-agent under the renamed keys. Origins cannot read each other's
+ * storage, so the window visits each one in turn on a blank page.
+ * Best effort: a failure costs only those preferences, never the boot.
+ */
+async function carryLocalStorage(w: BrowserWindow) {
+  try {
+    await w.loadURL(`${LEGACY_ORIGIN}/__blank`);
+    const old = JSON.parse(await w.webContents.executeJavaScript(
+      'JSON.stringify(Object.entries(localStorage))',
+    )) as [string, string][];
+    const renamed = renameStorageKeys(old);
+    if (renamed.length === 0) return;
+    await w.loadURL(`${ORIGIN}/__blank`);
+    await w.webContents.executeJavaScript(storageWriteScript(renamed));
+    console.log('[grid-agent] carried over', renamed.length, 'localStorage entries');
+  } catch (err) {
+    console.warn('[grid-agent] could not carry over localStorage:', err);
+  }
 }
 
 // ---------------------------------------------------------------- ipc
@@ -176,6 +214,12 @@ function registerIpc() {
   // it a shell out-running the terminal fills xterm's write buffer until it
   // throws and the tile stops rendering for good.
   ipcMain.on(CHANNELS.ptyAck, (_e, id: string, bytes: number) => ptys?.ack(id, bytes));
+  // The tile is gone. Releasing the subscription drops main's data callback,
+  // which resets the shell's outstanding-byte count and unpauses it.
+  ipcMain.on(CHANNELS.ptyUnsubscribe, (e, id: string) => {
+    trace?.note(id, 'renderer unsubscribed');
+    subs.release(e.sender.id, `pty:${id}`);
+  });
   ipcMain.on(CHANNELS.ptyResize, (_e, id: string, c: number, r: number) => {
     trace?.note(id, `resize -> ${c}x${r}`);
     ptys?.resize(id, c, r);
@@ -298,23 +342,98 @@ function registerIpc() {
       },
     }, id, password);
   });
+
+  // ---- editor ---------------------------------------------------------------
+  ensureEditorRootTable(db);
+  ensureProjectTable(db);
+
+  /** The folder behind a root id. The renderer never supplies the path itself. */
+  const rootPath = (id: string): string => {
+    const root = getEditorRoot(db, id);
+    if (!root) throw new Error('this folder is no longer known — open it again');
+    if (!root.exists) throw new Error(`folder no longer exists: ${root.path}`);
+    return root.path;
+  };
+
+  ipcMain.handle(CHANNELS.editorOpenFolder, async () => {
+    const opts = { title: 'Open a folder in the editor', properties: ['openDirectory' as const] };
+    const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    if (picked.canceled || !picked.filePaths[0]) return null;
+    return addEditorRoot(db, picked.filePaths[0]);
+  });
+
+  // ---- projects and chats ----------------------------------------------------
+  const workspaceDeps = (): workspace.WorkspaceDeps => {
+    if (!ptys) throw new Error('not ready');
+    return {
+      db, ptys, env: process.env, platform: process.platform, exists: existsSync,
+      newId: randomUUID,
+    };
+  };
+  ipcMain.handle(CHANNELS.projectsList, () => listProjects(db));
+  ipcMain.handle(CHANNELS.projectsOpen, async () => {
+    const opts = { title: 'Add a project folder', properties: ['openDirectory' as const] };
+    const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    if (picked.canceled || !picked.filePaths[0]) return null;
+    return addProject(db, addEditorRoot(db, picked.filePaths[0]).id);
+  });
+  ipcMain.handle(CHANNELS.projectsAdopt, (_e, rootId: string) =>
+    getEditorRoot(db, rootId) ? addProject(db, rootId) : null);
+  ipcMain.handle(CHANNELS.projectsRemove, (_e, id: string) => { removeProject(db, id); });
+  ipcMain.handle(CHANNELS.chatAgentsList, () =>
+    listChatAgents(process.env, process.platform, existsSync));
+  ipcMain.handle(CHANNELS.chatStart, (_e, projectId: string, agentId: string) =>
+    workspace.startChat(workspaceDeps(), projectId, agentId));
+  ipcMain.handle(CHANNELS.ptyCreateProjectTerminal, (_e, projectId: string) =>
+    workspace.createProjectTerminal(workspaceDeps(), projectId));
+
+  ipcMain.handle(CHANNELS.editorRoot, (_e, id: string) => getEditorRoot(db, id));
+  ipcMain.handle(CHANNELS.editorList, (_e, id: string, rel: string) =>
+    editorFs.listDir(rootPath(id), rel));
+  ipcMain.handle(CHANNELS.editorListAll, (_e, id: string) => editorFs.listAllFiles(rootPath(id)));
+  ipcMain.handle(CHANNELS.editorSearch, (_e, id: string, query: string, opts: EditorSearchOptions) =>
+    editorFs.searchText(rootPath(id), String(query ?? ''), opts ?? {}));
+  ipcMain.handle(CHANNELS.editorStat, (_e, id: string, rels: string[]) =>
+    editorFs.statFiles(rootPath(id), Array.isArray(rels) ? rels : []));
+  ipcMain.handle(CHANNELS.editorRead, (_e, id: string, rel: string) =>
+    editorFs.readFile(rootPath(id), rel));
+  ipcMain.handle(
+    CHANNELS.editorWrite,
+    (_e, id: string, rel: string, content: string, expectedMtimeMs: number | null, force: boolean) =>
+      editorFs.writeFile(rootPath(id), rel, content, expectedMtimeMs, force === true),
+  );
+  ipcMain.handle(CHANNELS.editorCreateFile, (_e, id: string, rel: string) =>
+    editorFs.createFile(rootPath(id), rel));
+  ipcMain.handle(CHANNELS.editorCreateDir, (_e, id: string, rel: string) =>
+    editorFs.createDir(rootPath(id), rel));
+  ipcMain.handle(CHANNELS.editorRename, (_e, id: string, from: string, to: string) =>
+    editorFs.renamePath(rootPath(id), from, to));
+  ipcMain.handle(CHANNELS.editorDelete, (_e, id: string, rel: string) =>
+    editorFs.removePath(rootPath(id), rel, (abs) => shell.trashItem(abs)));
+  // For the files the editor refuses — binary, too large — so they are still one click away.
+  ipcMain.handle(CHANNELS.editorOpenInOS, async (_e, id: string, rel: string) => {
+    const abs = await editorFs.resolveInside(rootPath(id), rel);
+    const failure = await shell.openPath(abs);
+    if (failure) throw new Error(failure);
+  });
+  ipcMain.handle(CHANNELS.editorUnsaved, (_e, count: number) => { unsaved.report(count); });
 }
 
 // ---------------------------------------------------------------- boot
 
 async function boot() {
-  console.log('[grizord] node-pty loaded:', typeof nodePty.spawn === 'function');
+  console.log('[grid-agent] node-pty loaded:', typeof nodePty.spawn === 'function');
 
-  const dbPath = join(app.getPath('userData'), 'grizord.db');
+  const dbPath = join(app.getPath('userData'), DB_FILE);
   backend = new Backend(dbPath);
   const recovered = backend.recover();
-  console.log('[grizord] backend ready:', dbPath, '| recovered stale sessions:', recovered);
+  console.log('[grid-agent] backend ready:', dbPath, '| recovered stale sessions:', recovered);
 
-  // Off unless GRIZORD_TRACE_PTY is set. Writes every byte every shell produces
+  // Off unless GRID_AGENT_TRACE_PTY is set. Writes every byte every shell produces
   // to a file next to the database — the only way to tell a stray control
   // sequence from the damage it did by the time it reaches the screen.
   trace = openPtyTrace(app.getPath('userData'));
-  if (trace) console.log('[grizord] PTY TRACE ON, writing to:', trace.path);
+  if (trace) console.log('[grid-agent] PTY TRACE ON, writing to:', trace.path);
 
   ptys = new PtyManager({
     spawn: ({ shell: sh, cwd, cols, rows }) =>
@@ -333,6 +452,7 @@ async function boot() {
 
   win = new BrowserWindow({
     width: 1500, height: 950, backgroundColor: '#0b0d10', show: false,
+    icon: join(__dir, 'icon.png'),
     webPreferences: {
       preload: join(__dir, 'preload.js'),
       contextIsolation: true,
@@ -356,6 +476,24 @@ async function boot() {
     win?.webContents.send(CHANNELS.shortcut, action);
   });
 
+  // Unsaved editor files. See `unsaved-guard.ts` for why this is not beforeunload.
+  win.on('close', (e) => {
+    if (!unsaved.shouldBlockClose()) return;
+    e.preventDefault();
+    void unsaved.confirm(async (count) => {
+      const { response } = await dialog.showMessageBox(win!, {
+        type: 'warning',
+        buttons: ['Quit anyway', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Unsaved changes',
+        message: `${count} file${count === 1 ? ' has' : 's have'} unsaved changes`,
+        detail: 'Quitting now discards them.',
+      });
+      return response === 0;
+    }, () => win?.close());
+  });
+
   // The renderer goes away without unmounting its panes, so nothing on that side
   // will ever release these. The id is captured now: reading it off a destroyed
   // webContents throws.
@@ -368,14 +506,25 @@ async function boot() {
     if (!url.startsWith('app://')) e.preventDefault();
   });
 
-  await win.loadURL('app://grizord/');
+  if (migratedFromGrizord) await carryLocalStorage(win);
+  await win.loadURL(`${ORIGIN}/`);
   win.show();
-  console.log('[grizord] window shown, ui root:', root);
+  console.log('[grid-agent] window shown, ui root:', root);
 }
 
-// Otherwise userData lands in AppData/Roaming/@grizord/desktop — the npm package
+// Otherwise userData lands in AppData/Roaming/@grid-agent/desktop — the npm package
 // name leaking into a path the operator sees. Must be set before the app is ready.
-app.setName('Grizord');
+app.setName('Grid Agent');
+
+// The app used to be called Grizord. Before Chromium opens anything in the new
+// userData directory, bring the old one across. See `legacy-migration.ts`.
+let migratedFromGrizord = false;
+try {
+  migratedFromGrizord = migrateUserData(app.getPath('appData'), app.getPath('userData'));
+  if (migratedFromGrizord) console.log('[grid-agent] carried over data from Grizord');
+} catch (err) {
+  console.error('[grid-agent] could not carry over Grizord data:', err);
+}
 
 // Must be declared before the app is ready.
 protocol.registerSchemesAsPrivileged([
@@ -384,8 +533,8 @@ protocol.registerSchemesAsPrivileged([
 
 app.whenReady().then(boot).catch((err: unknown) => {
   const detail = err instanceof Error ? (err.stack ?? err.message) : String(err);
-  console.error('[grizord] BOOT FAILED:', detail);
-  dialog.showErrorBox('Grizord failed to start', detail);
+  console.error('[grid-agent] BOOT FAILED:', detail);
+  dialog.showErrorBox('Grid Agent failed to start', detail);
   app.quit();
 });
 
@@ -397,4 +546,14 @@ async function shutdown() {
 }
 
 app.on('window-all-closed', () => { void shutdown().then(() => app.quit()); });
-app.on('before-quit', () => { void shutdown(); });
+app.on('before-quit', (e) => {
+  // A quit from the menu arrives here before any window's close event. Tearing
+  // the backend down now would leave the window open over a dead backend if the
+  // operator then cancels — so route it through the window, which asks first.
+  if (unsaved.shouldBlockClose() && win && !win.isDestroyed()) {
+    e.preventDefault();
+    win.close();
+    return;
+  }
+  void shutdown();
+});

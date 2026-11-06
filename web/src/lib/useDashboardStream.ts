@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { SessionSummary } from '@grizord/shared';
+import type { SessionSummary } from '@grid-agent/shared';
 import { API_BASE, api } from './api';
 import { getBridge } from './bridge';
 

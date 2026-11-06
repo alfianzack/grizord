@@ -1,10 +1,10 @@
 import type {
-  Agent, NewAgent, GrizordEvent, Session, SessionSummary,
-} from '@grizord/shared';
+  Agent, NewAgent, GridAgentEvent, Session, SessionSummary,
+} from '@grid-agent/shared';
 import { getBridge } from './bridge';
 
 export const API_BASE =
-  process.env.NEXT_PUBLIC_GRIZORD_API ?? 'http://localhost:8787';
+  process.env.NEXT_PUBLIC_GRID_AGENT_API ?? 'http://localhost:8787';
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
@@ -64,7 +64,7 @@ export const api = {
     call<SessionSummary[]>('listSessions', [], () => viaHttp('/api/sessions')),
 
   getSession: (id: string) =>
-    call<{ session: Session; events: GrizordEvent[] }>('getSession', [id], () =>
+    call<{ session: Session; events: GridAgentEvent[] }>('getSession', [id], () =>
       viaHttp(`/api/sessions/${id}`)),
 
   startSession: (input: {

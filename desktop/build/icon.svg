@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Grid Agent: a 3x3 grid whose middle row is a terminal prompt.
+       Keep in step with scripts/make-icon.py and web/src/components/Logo.tsx. -->
+  <rect width="512" height="512" rx="112" fill="#121c30"/>
+  <g fill="#335a96">
+    <circle cx="136" cy="136" r="22"/><circle cx="256" cy="136" r="22"/><circle cx="376" cy="136" r="22"/>
+    <circle cx="136" cy="376" r="22"/><circle cx="256" cy="376" r="22"/><circle cx="376" cy="376" r="22"/>
+  </g>
+  <g fill="none" stroke="#5b9dff" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="118,196 194,256 118,316"/>
+    <line x1="250" y1="316" x2="394" y2="316"/>
+  </g>
+</svg>

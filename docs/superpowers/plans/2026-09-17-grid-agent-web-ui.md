@@ -1,16 +1,16 @@
-# Grizord Web UI Implementation Plan
+# Grid Agent Web UI Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build the Next.js 15 operator interface for Grizord — a live multi-session dashboard with inline approve/deny, a structured session transcript with a follow-up composer, plus new-session and agent-management screens.
+**Goal:** Build the Next.js 15 operator interface for Grid Agent — a live multi-session dashboard with inline approve/deny, a structured session transcript with a follow-up composer, plus new-session and agent-management screens.
 
 **Architecture:** `web/` is a pure client of the existing `server/` HTTP + SSE API. All server state arrives over two SSE streams (dashboard summaries, per-session events) held in Zustand stores; TanStack Query covers the request/response endpoints. One backend change is required first: the dashboard cannot render an actionable permission card from `SessionSummary` alone, so Task 1 adds the pending request to it.
 
 **Tech Stack:** Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, Zustand, TanStack Query v5, Vitest + @testing-library/react + jsdom. Backend: Hono (existing).
 
-**Spec:** `docs/superpowers/specs/2026-09-17-grizord-agent-monitoring-design.md`
+**Spec:** `docs/superpowers/specs/2026-09-17-grid-agent-agent-monitoring-design.md`
 
-**Predecessor:** `docs/superpowers/plans/2026-09-17-grizord-backend-control-plane.md` (complete — 22 commits, 100 tests)
+**Predecessor:** `docs/superpowers/plans/2026-09-17-grid-agent-backend-control-plane.md` (complete — 22 commits, 100 tests)
 
 ## Global Constraints
 
@@ -18,7 +18,7 @@
 - Never weaken the permission path. The UI must never auto-approve, never batch-approve without an explicit per-request click, and must always display the full tool input before the operator decides.
 - **`requestId` is mandatory** on `POST /sessions/:id/permission` and `/question`. A decision must be bound to the request the operator is looking at — resolving "whatever is parked" approves the wrong tool call when several are outstanding.
 - `stream_event` is **live-only**: it never appears in a replay and its `seq` is meaningless. Clients key off `type === 'stream_event'`, never `seq`.
-- Backend base URL comes from `NEXT_PUBLIC_GRIZORD_API`, defaulting to `http://localhost:8787`. Never hardcode it in a component.
+- Backend base URL comes from `NEXT_PUBLIC_GRID_AGENT_API`, defaulting to `http://localhost:8787`. Never hardcode it in a component.
 - Every task ends with a commit. `npm test --workspace web` and `npm run typecheck --workspace web` must pass first. Task 1 additionally requires `npm test --workspace server`.
 
 ---
@@ -33,15 +33,15 @@
 | DELETE | `/api/agents/:id` | — | 204 · **409 if the agent has sessions** |
 | GET | `/api/sessions` | — | `SessionSummary[]` |
 | POST | `/api/sessions` | `{agentId, prompt, cwd?, resumeOf?, forkOf?}` | `Session` (201) · 400 |
-| GET | `/api/sessions/:id` | — | `{session: Session, events: GrizordEvent[]}` · 404 |
+| GET | `/api/sessions/:id` | — | `{session: Session, events: GridAgentEvent[]}` · 404 |
 | POST | `/api/sessions/:id/say` | `{text}` | 204 · 400 · **409 ended** · 404 |
 | POST | `/api/sessions/:id/stop` | — | 204 · 409 · 404 |
 | POST | `/api/sessions/:id/permission` | `{requestId, decision:'allow'\|'deny', message?}` | 204 · 400 · **409 unknown/stale** |
 | POST | `/api/sessions/:id/question` | `{requestId, answers}` | 204 · 400 · 409 |
 | GET | `/api/stream` | — | SSE of `SessionSummary`, no `id:` line |
-| GET | `/api/sessions/:id/stream?after=N` | — | SSE of `GrizordEvent`; `id:` = `seq`, **except `stream_event` which has no `id:`** |
+| GET | `/api/sessions/:id/stream?after=N` | — | SSE of `GridAgentEvent`; `id:` = `seq`, **except `stream_event` which has no `id:`** |
 
-**Event payload shapes** (`GrizordEvent.payload`), verified in `server/src/normalize.ts` and `server/src/live-session.ts`:
+**Event payload shapes** (`GridAgentEvent.payload`), verified in `server/src/normalize.ts` and `server/src/live-session.ts`:
 
 | `type` | payload |
 |---|---|
@@ -103,7 +103,7 @@ The dashboard must show approve/deny **on the card**. `SessionSummary` carries n
 - Test: `server/test/pending-request.test.ts`
 
 **Interfaces:**
-- Produces: `PendingRequest` and `SessionSummary.pendingRequest` in `@grizord/shared`; `LiveSession.pendingRequest: PendingRequest | null`; `Supervisor.pendingRequestOf(id: string): PendingRequest | null`.
+- Produces: `PendingRequest` and `SessionSummary.pendingRequest` in `@grid-agent/shared`; `LiveSession.pendingRequest: PendingRequest | null`; `Supervisor.pendingRequestOf(id: string): PendingRequest | null`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -118,7 +118,7 @@ import { Bus } from '../src/bus.ts';
 import { Supervisor } from '../src/supervisor.ts';
 import { createApp } from '../src/app.ts';
 import { makeFakeQueryFn, type FakeQuery } from './fake-query.ts';
-import type { NewAgent, SessionSummary } from '@grizord/shared';
+import type { NewAgent, SessionSummary } from '@grid-agent/shared';
 
 const agentInput: NewAgent = {
   name: 'test-fixer', description: null, cwd: '/proj', systemPrompt: null,
@@ -287,7 +287,7 @@ In `server/src/live-session.ts`, add a public getter (place it next to the exist
   }
 ```
 
-Add `since: number` to the `Park` interface and set it to `Date.now()` where the park is constructed. Import `PendingRequest` and `Question` as types from `@grizord/shared`.
+Add `since: number` to the `Park` interface and set it to `Date.now()` where the park is constructed. Import `PendingRequest` and `Question` as types from `@grid-agent/shared`.
 
 In `#publishSummary`, add `pendingRequest: this.pendingRequest,` to the object it builds.
 
@@ -361,7 +361,7 @@ git commit -m "feat: expose the parked request on session summaries and enable C
 - Test: `web/test/api.test.ts`
 
 **Interfaces:**
-- Consumes: all `@grizord/shared` types.
+- Consumes: all `@grid-agent/shared` types.
 - Produces: from `api.ts` — `API_BASE: string`, `ApiError` (with `.status`), and `api` with methods `listAgents()`, `createAgent(input)`, `updateAgent(id, input)`, `deleteAgent(id)`, `listSessions()`, `getSession(id)`, `startSession(input)`, `say(id, text)`, `stop(id)`, `decidePermission(id, requestId, decision, message?)`, `answerQuestion(id, requestId, answers)`.
 
 - [ ] **Step 1: Add the workspace**
@@ -381,7 +381,7 @@ Create `web/package.json`:
 
 ```json
 {
-  "name": "@grizord/web",
+  "name": "@grid-agent/web",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -393,7 +393,7 @@ Create `web/package.json`:
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@grizord/shared": "*",
+    "@grid-agent/shared": "*",
     "@tanstack/react-query": "^5.59.0",
     "next": "^15.1.0",
     "react": "^19.0.0",
@@ -548,11 +548,11 @@ Create `web/src/lib/api.ts`:
 
 ```ts
 import type {
-  Agent, NewAgent, GrizordEvent, Session, SessionSummary,
-} from '@grizord/shared';
+  Agent, NewAgent, GridAgentEvent, Session, SessionSummary,
+} from '@grid-agent/shared';
 
 export const API_BASE =
-  process.env.NEXT_PUBLIC_GRIZORD_API ?? 'http://localhost:8787';
+  process.env.NEXT_PUBLIC_GRID_AGENT_API ?? 'http://localhost:8787';
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
@@ -585,7 +585,7 @@ export const api = {
 
   listSessions: () => request<SessionSummary[]>('/api/sessions'),
   getSession: (id: string) =>
-    request<{ session: Session; events: GrizordEvent[] }>(`/api/sessions/${id}`),
+    request<{ session: Session; events: GridAgentEvent[] }>(`/api/sessions/${id}`),
   startSession: (input: {
     agentId: string; prompt: string; cwd?: string; resumeOf?: string; forkOf?: string;
   }) => request<Session>('/api/sessions', { method: 'POST', body: JSON.stringify(input) }),
@@ -634,7 +634,7 @@ import Link from 'next/link';
 import './globals.css';
 import { Providers } from './providers';
 
-export const metadata = { title: 'Grizord', description: 'Agent session control room' };
+export const metadata = { title: 'Grid Agent', description: 'Agent session control room' };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
@@ -642,7 +642,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body>
         <Providers>
           <header className="flex items-center gap-4 border-b border-[var(--color-border)] px-6 py-3">
-            <Link href="/" className="font-semibold tracking-tight">grizord</Link>
+            <Link href="/" className="font-semibold tracking-tight">grid-agent</Link>
             <nav className="flex gap-4 text-sm text-[var(--color-muted)]">
               <Link href="/">Dashboard</Link>
               <Link href="/agents">Agents</Link>
@@ -758,7 +758,7 @@ Expected: FAIL — cannot resolve `@/lib/format`.
 Create `web/src/lib/format.ts`:
 
 ```ts
-import type { SessionState } from '@grizord/shared';
+import type { SessionState } from '@grid-agent/shared';
 
 export function formatElapsed(fromMs: number, nowMs: number = Date.now()): string {
   const total = Math.max(0, Math.floor((nowMs - fromMs) / 1000));
@@ -810,7 +810,7 @@ export const GROUP_TITLE: Record<StateGroup, string> = {
 Create `web/src/components/StateDot.tsx`:
 
 ```tsx
-import type { SessionState } from '@grizord/shared';
+import type { SessionState } from '@grid-agent/shared';
 import { stateGroup } from '@/lib/format';
 
 const COLOR = {
@@ -864,7 +864,7 @@ Create `web/test/useDashboardStream.test.tsx`:
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { useDashboardStream } from '@/lib/useDashboardStream';
-import type { SessionSummary } from '@grizord/shared';
+import type { SessionSummary } from '@grid-agent/shared';
 
 class FakeEventSource {
   static last: FakeEventSource | null = null;
@@ -932,7 +932,7 @@ Create `web/src/lib/useDashboardStream.ts`:
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { SessionSummary } from '@grizord/shared';
+import type { SessionSummary } from '@grid-agent/shared';
 import { API_BASE } from './api';
 
 export function applySummary(
@@ -992,7 +992,7 @@ The single most safety-relevant components in the product. They render the full 
 - Test: `web/test/PermissionCard.test.tsx`
 
 **Interfaces:**
-- Consumes: `PendingRequest`, `Question` from `@grizord/shared`.
+- Consumes: `PendingRequest`, `Question` from `@grid-agent/shared`.
 - Produces: `<PermissionCard request={PendingRequest} onDecide={(requestId, decision, message?) => void} busy?={boolean} />` and `<QuestionCard request={PendingRequest} onAnswer={(requestId, answers) => void} busy?={boolean} />`.
 
 - [ ] **Step 1: Write the failing test**
@@ -1004,7 +1004,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PermissionCard } from '@/components/PermissionCard';
-import type { PendingRequest } from '@grizord/shared';
+import type { PendingRequest } from '@grid-agent/shared';
 
 const req: PendingRequest = {
   requestId: 'req-7', kind: 'permission', toolName: 'Bash',
@@ -1060,7 +1060,7 @@ Create `web/src/components/PermissionCard.tsx`:
 'use client';
 
 import { useState } from 'react';
-import type { PendingRequest } from '@grizord/shared';
+import type { PendingRequest } from '@grid-agent/shared';
 
 /** Bash reads better as a command line; everything else as labelled fields. */
 function InputView({ input }: { input: Record<string, unknown> }) {
@@ -1145,7 +1145,7 @@ Create `web/src/components/QuestionCard.tsx`:
 'use client';
 
 import { useState } from 'react';
-import type { PendingRequest } from '@grizord/shared';
+import type { PendingRequest } from '@grid-agent/shared';
 
 export function QuestionCard({
   request, onAnswer, busy = false,
@@ -1237,7 +1237,7 @@ Create `web/test/SessionCard.test.tsx`:
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { SessionCard } from '@/components/SessionCard';
-import type { SessionSummary } from '@grizord/shared';
+import type { SessionSummary } from '@grid-agent/shared';
 
 function summary(over: Partial<SessionSummary> = {}): SessionSummary {
   return {
@@ -1324,7 +1324,7 @@ Create `web/src/components/SessionCard.tsx`:
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import type { SessionSummary } from '@grizord/shared';
+import type { SessionSummary } from '@grid-agent/shared';
 import { StateDot } from './StateDot';
 import { PermissionCard } from './PermissionCard';
 import { QuestionCard } from './QuestionCard';
@@ -1496,7 +1496,7 @@ git commit -m "feat: add the multi-session dashboard with inline approve/deny"
 - Test: `web/test/useSessionStream.test.tsx`
 
 **Interfaces:**
-- Produces: `useSessionStream(sessionId: string): { events: GrizordEvent[]; liveText: string; connected: boolean }`. `events` holds durable events only, in `seq` order; `liveText` accumulates `stream_event` text deltas since the last durable event.
+- Produces: `useSessionStream(sessionId: string): { events: GridAgentEvent[]; liveText: string; connected: boolean }`. `events` holds durable events only, in `seq` order; `liveText` accumulates `stream_event` text deltas since the last durable event.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1601,7 +1601,7 @@ Create `web/src/lib/useSessionStream.ts`:
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { GrizordEvent } from '@grizord/shared';
+import type { GridAgentEvent } from '@grid-agent/shared';
 import { API_BASE } from './api';
 
 /** Pull the text out of an Anthropic content_block_delta, if that is what this is. */
@@ -1619,11 +1619,11 @@ function deltaText(payload: Record<string, unknown>): string {
  * so it is accumulated into liveText and never pushed into events.
  */
 export function useSessionStream(sessionId: string): {
-  events: GrizordEvent[];
+  events: GridAgentEvent[];
   liveText: string;
   connected: boolean;
 } {
-  const [events, setEvents] = useState<GrizordEvent[]>([]);
+  const [events, setEvents] = useState<GridAgentEvent[]>([]);
   const [liveText, setLiveText] = useState('');
   const [connected, setConnected] = useState(false);
   const seen = useRef<Set<number>>(new Set());
@@ -1637,7 +1637,7 @@ export function useSessionStream(sessionId: string): {
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
     es.onmessage = (e) => {
-      const ev = JSON.parse(e.data) as GrizordEvent;
+      const ev = JSON.parse(e.data) as GridAgentEvent;
 
       if (ev.type === 'stream_event') {
         const text = deltaText(ev.payload);
@@ -1679,8 +1679,8 @@ git commit -m "feat: add the per-session SSE hook with live token deltas"
 - Test: `web/test/Transcript.test.tsx`
 
 **Interfaces:**
-- Consumes: `GrizordEvent`.
-- Produces: `<Transcript events={GrizordEvent[]} liveText={string} />` and `<ToolCallCard use={GrizordEvent} result={GrizordEvent | undefined} />`.
+- Consumes: `GridAgentEvent`.
+- Produces: `<Transcript events={GridAgentEvent[]} liveText={string} />` and `<ToolCallCard use={GridAgentEvent} result={GridAgentEvent | undefined} />`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1691,9 +1691,9 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Transcript } from '@/components/Transcript';
-import type { GrizordEvent } from '@grizord/shared';
+import type { GridAgentEvent } from '@grid-agent/shared';
 
-const ev = (seq: number, type: GrizordEvent['type'], payload: Record<string, unknown>): GrizordEvent =>
+const ev = (seq: number, type: GridAgentEvent['type'], payload: Record<string, unknown>): GridAgentEvent =>
   ({ seq, ts: 0, type, payload });
 
 describe('Transcript', () => {
@@ -1774,7 +1774,7 @@ Create `web/src/components/ToolCallCard.tsx`:
 'use client';
 
 import { useState } from 'react';
-import type { GrizordEvent } from '@grizord/shared';
+import type { GridAgentEvent } from '@grid-agent/shared';
 
 function summarize(input: Record<string, unknown>): string {
   for (const key of ['command', 'file_path', 'pattern', 'url']) {
@@ -1790,7 +1790,7 @@ function asText(content: unknown): string {
   return JSON.stringify(content, null, 2);
 }
 
-export function ToolCallCard({ use, result }: { use: GrizordEvent; result?: GrizordEvent }) {
+export function ToolCallCard({ use, result }: { use: GridAgentEvent; result?: GridAgentEvent }) {
   const [open, setOpen] = useState(false);
   const toolName = String(use.payload.toolName ?? '');
   const input = (use.payload.input ?? {}) as Record<string, unknown>;
@@ -1847,11 +1847,11 @@ Create `web/src/components/Transcript.tsx`:
 ```tsx
 'use client';
 
-import type { GrizordEvent } from '@grizord/shared';
+import type { GridAgentEvent } from '@grid-agent/shared';
 import { ToolCallCard } from './ToolCallCard';
 
-export function Transcript({ events, liveText }: { events: GrizordEvent[]; liveText: string }) {
-  const resultFor = new Map<string, GrizordEvent>();
+export function Transcript({ events, liveText }: { events: GridAgentEvent[]; liveText: string }) {
+  const resultFor = new Map<string, GridAgentEvent>();
   for (const e of events) {
     if (e.type === 'tool_result') resultFor.set(String(e.payload.toolUseId), e);
   }
@@ -2243,7 +2243,7 @@ Create `web/src/components/AgentForm.tsx`:
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import type { Agent, NewAgent, PermissionMode } from '@grizord/shared';
+import type { Agent, NewAgent, PermissionMode } from '@grid-agent/shared';
 
 const FIELD =
   'w-full rounded border border-[var(--color-border)] bg-transparent px-3 py-2 text-sm';
@@ -2453,7 +2453,7 @@ Create `web/src/app/agents/page.tsx`:
 
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Agent, NewAgent } from '@grizord/shared';
+import type { Agent, NewAgent } from '@grid-agent/shared';
 import { api, ApiError } from '@/lib/api';
 import { AgentForm } from '@/components/AgentForm';
 
@@ -2604,7 +2604,7 @@ Record the actual observed result of every step in your report, not the expected
 Create `README.md`:
 
 ```markdown
-# Grizord
+# Grid Agent
 
 A local control room for Claude Agent SDK sessions. Start agent sessions, watch
 what they are doing right now across a dashboard, and approve or deny each tool
@@ -2655,9 +2655,9 @@ CLAUDE.md files are not loaded, which is the accepted cost of that isolation.
 
 ## Docs
 
-- Design: `docs/superpowers/specs/2026-09-17-grizord-agent-monitoring-design.md`
-- Backend plan: `docs/superpowers/plans/2026-09-17-grizord-backend-control-plane.md`
-- UI plan: `docs/superpowers/plans/2026-09-17-grizord-web-ui.md`
+- Design: `docs/superpowers/specs/2026-09-17-grid-agent-agent-monitoring-design.md`
+- Backend plan: `docs/superpowers/plans/2026-09-17-grid-agent-backend-control-plane.md`
+- UI plan: `docs/superpowers/plans/2026-09-17-grid-agent-web-ui.md`
 ```
 
 - [ ] **Step 4: Run the full suite one last time**

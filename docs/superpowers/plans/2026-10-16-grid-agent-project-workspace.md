@@ -8,13 +8,13 @@
 
 **Tech Stack:** Electron main (TypeScript, better-sqlite3, node-pty), Next.js static export + React, Vitest + Testing Library.
 
-**Spec:** `docs/superpowers/specs/2026-10-16-grizord-project-workspace-design.md`
+**Spec:** `docs/superpowers/specs/2026-10-16-grid-agent-project-workspace-design.md`
 
 ## Global Constraints
 
 - The renderer never sends a path or a command line to main. New IPC takes only `projectId` and `agentId`.
 - Chats are ordinary PtyManager shells (`isTerminal: true`) and count against the existing 24-shell cap. A live chat is never reaped.
-- Chats are not persisted across quitting. Projects are, in `grizord.db`.
+- Chats are not persisted across quitting. Projects are, in `grid-agent.db`.
 - Terminals and editors stay mounted when hidden (`hidden` attribute), never unmounted on a switch.
 - Only one agent ships: `{ id: 'claude', label: 'Claude', program: 'claude' }`.
 - Chat titles are `<Agent label> · Chat N` (e.g. `Claude · Chat 1`), and the operator can rename them.
@@ -102,7 +102,7 @@ The name is "chat agent" because `Agent` and the `listAgents` DataOp already mea
     - `startChat(deps, projectId, agentId): { chatId: string; cwd: string }`. The id has the form `chat:<uuid>`.
     - `createProjectTerminal(deps, projectId): { terminalId: string; cwd: string }`. The id has the form `term:<uuid>`.
     - Both throw readable errors: `this project is no longer known`, `folder no longer exists: <path>`, `unknown agent: <id>` and `<label> was not found on PATH`.
-  - The channels are `projectsList`, `projectsOpen`, `projectsAdopt`, `projectsRemove`, `chatAgentsList`, `chatStart` and `ptyCreateProjectTerminal`, all under `grizord:project:*` / `grizord:chat:*` / `grizord:pty:*`.
+  - The channels are `projectsList`, `projectsOpen`, `projectsAdopt`, `projectsRemove`, `chatAgentsList`, `chatStart` and `ptyCreateProjectTerminal`, all under `grid-agent:project:*` / `grid-agent:chat:*` / `grid-agent:pty:*`.
   - Preload adds a `projects` namespace:
     - `list(): Promise<Project[]>`
     - `open(): Promise<Project | null>`, which shows the folder dialog, then calls `addEditorRoot` and `addProject`.
@@ -153,8 +153,8 @@ The name is "chat agent" because `Agent` and the `listAgents` DataOp already mea
   ```
   - The functions are `initialWorkspace()`, `select(s, sel)`, `setView(s, projectId, view)`, `showNewChat(s, projectId)`, `addChat(s, projectId, { id, agentId, agentLabel })`, `activateChat(s, projectId, chatId)`, `renameChat(s, chatId, title)`, `removeChat(s, chatId)`, `addProjectTerminal(s, projectId, id)`, `addHomeTerminal(s, id)`, `removeTerminal(s, id)`, `toggleExpanded(s, projectId)`, `dropProject(s, projectId)`, `reconcileShells(s, liveIds: string[])` and `shellsOf(s, projectId): string[]`.
   - `addChat` titles the chat `<agentLabel> · Chat N`, where N is one more than the highest N among that project's chats. It also makes the chat active, sets the view to `'chat'` and selects the project.
-  - `WORKSPACE_KEY = 'grizord.workspace.v1'`
-  - `loadWorkspace(): { state: WorkspaceState; migratedRootIds: string[] }`. `migratedRootIds` is non-empty only on the first load after `grizord.tabs.v2` exists and the new key does not; those are the `editorRootId`s of its Editor tabs. The old key is left in place.
+  - `WORKSPACE_KEY = 'grid-agent.workspace.v1'`
+  - `loadWorkspace(): { state: WorkspaceState; migratedRootIds: string[] }`. `migratedRootIds` is non-empty only on the first load after `grid-agent.tabs.v2` exists and the new key does not; those are the `editorRootId`s of its Editor tabs. The old key is left in place.
   - `saveWorkspace(s): void`. It swallows storage errors, as `saveTabs` does.
 
 - [ ] **Step 1: Write the failing tests:**
@@ -168,7 +168,7 @@ The name is "chat agent" because `Agent` and the `listAgents` DataOp already mea
   - `reconcileShells keeps chats under their project after a reload` (round-trip through `saveWorkspace`/`loadWorkspace`, then reconcile with the same live ids)
   - `dropProject removes its UI state and selects Home if it was selected`
   - `shellsOf lists a project's chats and terminals`
-  - `migrates editor roots from tabs v2 once`: seed `grizord.tabs.v2` with two editor tabs and one terminals tab. The first load returns both root ids, and the second load returns `[]`.
+  - `migrates editor roots from tabs v2 once`: seed `grid-agent.tabs.v2` with two editor tabs and one terminals tab. The first load returns both root ids, and the second load returns `[]`.
   - `falls back to the initial state on corrupt storage`
 - [ ] **Step 2:** Run `npm test --workspace web -- workspace`. Expected: FAIL.
 - [ ] **Step 3:** Implement `workspace.ts` and extend `bridge.ts`.

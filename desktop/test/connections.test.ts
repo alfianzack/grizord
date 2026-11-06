@@ -26,7 +26,7 @@ let file: string;
 let db: Db;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'grizord-conn-'));
+  dir = mkdtempSync(join(tmpdir(), 'grid-agent-conn-'));
   file = join(dir, 'test.db');
   db = new Database(file);
   ensureConnectionTable(db);

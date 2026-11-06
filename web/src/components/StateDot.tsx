@@ -1,4 +1,4 @@
-import type { SessionState } from '@grizord/shared';
+import type { SessionState } from '@grid-agent/shared';
 import { stateGroup } from '@/lib/format';
 
 const COLOR = {

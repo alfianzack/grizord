@@ -10,9 +10,11 @@ import {
 
 beforeEach(() => { localStorage.clear(); });
 
-describe('Grizord themes', () => {
-  it('ships five', () => {
-    expect(THEMES).toHaveLength(5);
+describe('Grid Agent themes', () => {
+  it('ships six, one of them light', () => {
+    expect(THEMES).toHaveLength(6);
+    expect(themeById('light').panel).toBe('#ffffff');
+    expect(themeById('light').text).toBe('#111111');
   });
 
   it('defaults to navy, the colour that was asked for', () => {

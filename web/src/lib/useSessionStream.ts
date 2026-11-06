@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { GrizordEvent } from '@grizord/shared';
+import type { GridAgentEvent } from '@grid-agent/shared';
 import { API_BASE } from './api';
 import { getBridge } from './bridge';
 
@@ -21,11 +21,11 @@ function deltaText(payload: Record<string, unknown>): string {
  * so it is accumulated into liveText and never pushed into events.
  */
 export function useSessionStream(sessionId: string): {
-  events: GrizordEvent[];
+  events: GridAgentEvent[];
   liveText: string;
   connected: boolean;
 } {
-  const [events, setEvents] = useState<GrizordEvent[]>([]);
+  const [events, setEvents] = useState<GridAgentEvent[]>([]);
   const [liveText, setLiveText] = useState('');
   const [connected, setConnected] = useState(false);
   const seen = useRef<Set<number>>(new Set());
@@ -39,7 +39,7 @@ export function useSessionStream(sessionId: string): {
     if (bridge) {
       setConnected(true);
       return bridge.data.onSessionEvent(sessionId, (raw) => {
-        const ev = raw as GrizordEvent;
+        const ev = raw as GridAgentEvent;
         if (ev.type === 'stream_event') {
           const text = deltaText(ev.payload);
           if (text) setLiveText((prev) => prev + text);
@@ -56,11 +56,11 @@ export function useSessionStream(sessionId: string): {
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
     es.onmessage = (e) => {
-      let ev: GrizordEvent;
+      let ev: GridAgentEvent;
       try {
-        ev = JSON.parse(e.data) as GrizordEvent;
+        ev = JSON.parse(e.data) as GridAgentEvent;
       } catch {
-        console.warn('grizord: dropping malformed SSE frame', e.data);
+        console.warn('grid-agent: dropping malformed SSE frame', e.data);
         return;
       }
 

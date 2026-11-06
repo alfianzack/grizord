@@ -24,7 +24,7 @@ vi.mock('@/components/TerminalPane', () => ({
 import { TerminalsTab } from '@/components/TerminalsTab';
 
 const cwdById = {
-  't1': 'C:/proj/grizord',
+  't1': 'C:/proj/grid-agent',
   't2': 'C:/proj/api',
   't3': 'C:/proj/web',
 };
@@ -57,7 +57,7 @@ describe('TerminalsTab big mode', () => {
     renderTab();
     await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
 
-    expect(screen.getByRole('button', { name: 'small mode for grizord' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'small mode for grid-agent' })).toBeInTheDocument();
     // The other two keep offering big mode, so you can swap without leaving.
     expect(screen.getAllByRole('button', { name: /^big mode for/i })).toHaveLength(2);
   });
@@ -130,7 +130,7 @@ describe('TerminalsTab big mode', () => {
   it('falls back to the grid when the focused terminal is closed', async () => {
     const { rerender } = renderTab();
     await userEvent.click(screen.getAllByRole('button', { name: /^big mode for/i })[0]);
-    expect(screen.getByRole('button', { name: 'small mode for grizord' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'small mode for grid-agent' })).toBeInTheDocument();
 
     rerender(
       <TerminalsTab
@@ -159,5 +159,14 @@ describe('TerminalsTab big mode', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: /big mode/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('TerminalsTab empty state', () => {
+  it('offers a clickable + New terminal with no shells open', async () => {
+    const onOpen = vi.fn();
+    render(<TerminalsTab terminalIds={[]} cwdById={{}} desktop onOpen={onOpen} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: '+ New terminal' }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 });

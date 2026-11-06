@@ -4,7 +4,7 @@
  * Terminal colour schemes, in the shape Windows Terminal uses: sixteen ANSI
  * colours plus background, foreground and cursor.
  *
- * Deliberately separate from the Grizord theme — changing the app's colour never
+ * Deliberately separate from the Grid Agent theme — changing the app's colour never
  * touches what a shell looks like, and vice versa.
  */
 
@@ -78,9 +78,19 @@ export const SCHEMES: TerminalScheme[] = [
       '#808080', '#FF0000', '#00FF00', '#FFFF00', '#0000FF', '#FF00FF', '#00FFFF', '#FFFFFF',
     ],
   },
+  {
+    // White page, black ink. The ANSI colours are One Half Light's, darkened
+    // where needed so coloured output stays readable on white.
+    id: 'light', name: 'Light',
+    background: '#FFFFFF', foreground: '#000000', cursor: '#000000',
+    ansi: [
+      '#000000', '#C91B00', '#00A600', '#9A6700', '#0451A5', '#A626A4', '#0184BC', '#6E6E6E',
+      '#4F525D', '#E45649', '#2E8B2E', '#B07A00', '#2563EB', '#C33AC3', '#0997B3', '#3C3C3C',
+    ],
+  },
 ];
 
-export const SCHEME_KEY = 'grizord.terminalScheme.v1';
+export const SCHEME_KEY = 'grid-agent.terminalScheme.v1';
 export const DEFAULT_SCHEME_ID = 'campbell';
 
 export function schemeById(id: string): TerminalScheme {

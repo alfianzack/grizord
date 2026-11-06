@@ -1,6 +1,6 @@
-import type { GrizordEvent, SessionSummary } from '@grizord/shared';
+import type { GridAgentEvent, SessionSummary } from '@grid-agent/shared';
 
-type EventFn = (e: GrizordEvent) => void;
+type EventFn = (e: GridAgentEvent) => void;
 type SummaryFn = (s: SessionSummary) => void;
 
 export class Bus {
@@ -25,7 +25,7 @@ export class Bus {
     return () => { this.#summaries.delete(fn); };
   }
 
-  publishEvent(sessionId: string, event: GrizordEvent): void {
+  publishEvent(sessionId: string, event: GridAgentEvent): void {
     for (const fn of this.#events.get(sessionId) ?? []) {
       try { fn(event); } catch { /* a bad subscriber must not break the session */ }
     }

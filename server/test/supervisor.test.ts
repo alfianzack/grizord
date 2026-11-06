@@ -6,7 +6,7 @@ import { createSession, getSession, patchSession } from '../src/db/sessions.ts';
 import { Bus } from '../src/bus.ts';
 import { Supervisor } from '../src/supervisor.ts';
 import { makeFakeQueryFn, type FakeQuery } from './fake-query.ts';
-import type { NewAgent } from '@grizord/shared';
+import type { NewAgent } from '@grid-agent/shared';
 
 const agentInput: NewAgent = {
   name: 'test-fixer', description: null, cwd: '/proj/default', systemPrompt: null,

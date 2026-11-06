@@ -26,10 +26,20 @@ export function TerminalsTab({
 
   if (terminalIds.length === 0) {
     return (
-      <p className="text-sm text-[var(--color-on-bg)]">
-        No terminals in this tab. Hit <strong>+ New terminal</strong> (or <kbd>Ctrl</kbd>+
-        <kbd>N</kbd>) to open a shell in a folder.
-      </p>
+      // A real button, not just a hint: with no tiles there is no footer tile
+      // either, and a mouse-only operator would have no way to open the first.
+      <div className="flex items-center gap-3 text-sm text-[var(--color-on-bg)]">
+        <button
+          type="button"
+          onClick={onOpen}
+          className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-black"
+        >
+          + New terminal
+        </button>
+        <span>
+          No terminals here yet. Open one (or press <kbd>Ctrl</kbd>+<kbd>N</kbd>).
+        </span>
+      </div>
     );
   }
 

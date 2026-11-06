@@ -1,4 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  ChatAgent, EditorEntry, EditorFile, EditorRoot, EditorSearchOptions, EditorSearchResult,
+  EditorWriteResult, Project,
+} from '@grid-agent/shared';
 import { CHANNELS, type DataOp } from './channels.js';
 
 /**
@@ -60,6 +64,11 @@ const api = {
       return () => {
         ipcRenderer.removeListener(CHANNELS.ptyData, data);
         ipcRenderer.removeListener(CHANNELS.ptyExit, exit);
+        // Main has to hear about this. It counts bytes sent but not yet parsed
+        // and pauses the shell when the terminal falls behind — with the tile
+        // gone nothing would ever acknowledge them again, and the shell would
+        // stay paused for good.
+        ipcRenderer.send(CHANNELS.ptyUnsubscribe, sessionId);
       };
     },
   },
@@ -118,8 +127,66 @@ const api = {
     connect: (id: string, password?: string): Promise<{ terminalId: string; label: string }> =>
       ipcRenderer.invoke(CHANNELS.sshConnect, id, password),
   },
+
+  /**
+   * A root id names a folder main picked in its own dialog; every path after
+   * that is relative to it, and main refuses any that would leave it.
+   */
+  editor: {
+    /** Resolves null if the operator cancels the dialog. */
+    openFolder: (): Promise<EditorRoot | null> => ipcRenderer.invoke(CHANNELS.editorOpenFolder),
+    root: (rootId: string): Promise<EditorRoot | null> =>
+      ipcRenderer.invoke(CHANNELS.editorRoot, rootId),
+    list: (rootId: string, dir: string): Promise<EditorEntry[]> =>
+      ipcRenderer.invoke(CHANNELS.editorList, rootId, dir),
+    listAll: (rootId: string): Promise<string[]> =>
+      ipcRenderer.invoke(CHANNELS.editorListAll, rootId),
+    search: (rootId: string, query: string, opts: EditorSearchOptions): Promise<EditorSearchResult> =>
+      ipcRenderer.invoke(CHANNELS.editorSearch, rootId, query, opts),
+    stat: (rootId: string, files: string[]): Promise<Record<string, number | null>> =>
+      ipcRenderer.invoke(CHANNELS.editorStat, rootId, files),
+    read: (rootId: string, file: string): Promise<EditorFile> =>
+      ipcRenderer.invoke(CHANNELS.editorRead, rootId, file),
+    write: (
+      rootId: string, file: string, content: string, expectedMtimeMs: number | null, force: boolean,
+    ): Promise<EditorWriteResult> =>
+      ipcRenderer.invoke(CHANNELS.editorWrite, rootId, file, content, expectedMtimeMs, force),
+    createFile: (rootId: string, file: string): Promise<void> =>
+      ipcRenderer.invoke(CHANNELS.editorCreateFile, rootId, file),
+    createDir: (rootId: string, dir: string): Promise<void> =>
+      ipcRenderer.invoke(CHANNELS.editorCreateDir, rootId, dir),
+    rename: (rootId: string, from: string, to: string): Promise<void> =>
+      ipcRenderer.invoke(CHANNELS.editorRename, rootId, from, to),
+    remove: (rootId: string, path: string): Promise<void> =>
+      ipcRenderer.invoke(CHANNELS.editorDelete, rootId, path),
+    openInOS: (rootId: string, path: string): Promise<void> =>
+      ipcRenderer.invoke(CHANNELS.editorOpenInOS, rootId, path),
+    /** Unsaved files across every Editor tab; main asks before closing over them. */
+    reportUnsaved: (count: number): Promise<void> =>
+      ipcRenderer.invoke(CHANNELS.editorUnsaved, count),
+  },
+
+  /**
+   * Takes ids only. A project id names a folder main picked in its own dialog,
+   * an agent id names a CLI main knows about — the renderer never passes a path
+   * or a command.
+   */
+  projects: {
+    list: (): Promise<Project[]> => ipcRenderer.invoke(CHANNELS.projectsList),
+    /** Shows the folder dialog. Resolves null if the operator cancels. */
+    open: (): Promise<Project | null> => ipcRenderer.invoke(CHANNELS.projectsOpen),
+    /** Pins an already-known editor root (migration). Null for an unknown root. */
+    adopt: (rootId: string): Promise<Project | null> =>
+      ipcRenderer.invoke(CHANNELS.projectsAdopt, rootId),
+    remove: (id: string): Promise<void> => ipcRenderer.invoke(CHANNELS.projectsRemove, id),
+    agents: (): Promise<ChatAgent[]> => ipcRenderer.invoke(CHANNELS.chatAgentsList),
+    startChat: (projectId: string, agentId: string): Promise<{ chatId: string; cwd: string }> =>
+      ipcRenderer.invoke(CHANNELS.chatStart, projectId, agentId),
+    createTerminal: (projectId: string): Promise<{ terminalId: string; cwd: string }> =>
+      ipcRenderer.invoke(CHANNELS.ptyCreateProjectTerminal, projectId),
+  },
 };
 
-contextBridge.exposeInMainWorld('grizord', api);
+contextBridge.exposeInMainWorld('gridAgent', api);
 
-export type GrizordBridge = typeof api;
+export type GridAgentBridge = typeof api;

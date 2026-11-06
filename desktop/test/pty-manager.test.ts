@@ -180,6 +180,21 @@ describe('PtyManager cap', () => {
     expect(() => manager.create('c')).toThrow(/too many shells/i);
     expect(manager.list()).toHaveLength(2);
   });
+
+  /**
+   * The default, pinned rather than left to drift.
+   *
+   * Every tile counts against this one number — local terminals across all
+   * tabs and every SSH pane in the Connection tab share it — so it is not the
+   * per-tab allowance it reads as. Nothing in the UI lists the pool either, so
+   * the operator meets it only as a refusal.
+   */
+  it('allows 24 shells before refusing, by default', () => {
+    const { manager } = makeManager();
+    for (let i = 0; i < 24; i++) manager.createTerminal(`term:${i}`, '/a');
+    expect(manager.list()).toHaveLength(24);
+    expect(() => manager.createTerminal('term:24', '/a')).toThrow(/too many shells/i);
+  });
 });
 
 describe('PtyManager write and resize', () => {
@@ -377,6 +392,24 @@ describe('PtyManager.ensureRoom', () => {
     manager.create('s1');
     manager.adopt('ssh:1', new FakePty({ shell: 'ssh', cwd: '', cols: 80, rows: 24 }), 'root@host');
     expect(() => manager.ensureRoom()).toThrow(/too many shells/i);
+  });
+});
+
+describe('PtyManager.createChat', () => {
+  it('createChat writes the program into the new shell', () => {
+    const { manager, spawned } = makeManager();
+    manager.createChat('chat:1', '/proj/api', 'claude');
+    expect(spawned[0].args.cwd).toBe('/proj/api');
+    expect(spawned[0].written).toContain('claude\r');
+    expect(manager.list()[0]).toMatchObject({ sessionId: 'chat:1', isTerminal: true, cwd: '/proj/api' });
+  });
+
+  it('a live chat is never reaped to make room', () => {
+    const { manager } = makeManager({ maxShells: 2 });
+    manager.createChat('chat:1', '/a', 'claude');
+    manager.createChat('chat:2', '/a', 'claude');
+    expect(() => manager.createChat('chat:3', '/a', 'claude')).toThrow(/too many shells/i);
+    expect(manager.list().map((s) => s.sessionId)).toEqual(['chat:1', 'chat:2']);
   });
 });
 

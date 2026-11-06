@@ -2,9 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Transcript } from '@/components/Transcript';
-import type { GrizordEvent } from '@grizord/shared';
+import type { GridAgentEvent } from '@grid-agent/shared';
 
-const ev = (seq: number, type: GrizordEvent['type'], payload: Record<string, unknown>): GrizordEvent =>
+const ev = (seq: number, type: GridAgentEvent['type'], payload: Record<string, unknown>): GridAgentEvent =>
   ({ seq, ts: 0, type, payload });
 
 describe('Transcript', () => {

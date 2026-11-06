@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { SessionState } from '@grizord/shared';
+import type { SessionState } from '@grid-agent/shared';
 
 describe('shared types', () => {
   it('exposes the documented session states', () => {

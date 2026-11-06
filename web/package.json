@@ -1,5 +1,5 @@
 {
-  "name": "@grizord/web",
+  "name": "@grid-agent/web",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,10 +11,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@grizord/shared": "*",
+    "@grid-agent/shared": "*",
     "@tanstack/react-query": "^5.59.0",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
+    "monaco-editor": "^0.57.0",
     "next": "^15.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

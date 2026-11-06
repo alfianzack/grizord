@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Grizord's own colour, independent of the terminal colour schemes.
+ * Grid Agent's own colour, independent of the terminal colour schemes.
  *
  * Each theme carries its own ON-PAGE text colours. The page background can be
  * dark or bright depending on the theme, so a single hardcoded ink colour was
@@ -23,6 +23,8 @@ export interface Theme {
   run: string;
   wait: string;
   err: string;
+  /** A bright panel: Monaco switches to its light base so syntax colours stay readable. */
+  light?: boolean;
 }
 
 export const THEMES: Theme[] = [
@@ -62,9 +64,17 @@ export const THEMES: Theme[] = [
     onBg: '#ece5f6', onBgMuted: '#ab9bc6',
     accent: '#c084fc', run: '#4ade80', wait: '#fbbf24', err: '#ff6b6b',
   },
+  {
+    id: 'light', name: 'Light',
+    bg: '#f3f4f6', panel: '#ffffff', border: '#d4d7dd',
+    text: '#111111', muted: '#5b6270',
+    onBg: '#111111', onBgMuted: '#5b6270',
+    accent: '#2563eb', run: '#16a34a', wait: '#b45309', err: '#dc2626',
+    light: true,
+  },
 ];
 
-export const THEME_KEY = 'grizord.theme.v1';
+export const THEME_KEY = 'grid-agent.theme.v1';
 export const DEFAULT_THEME_ID = 'navy';
 
 export function themeById(id: string): Theme {
@@ -109,4 +119,6 @@ export function applyTheme(theme: Theme, root?: HTMLElement): void {
   el.style.setProperty('--color-run', theme.run);
   el.style.setProperty('--color-wait', theme.wait);
   el.style.setProperty('--color-err', theme.err);
+  // Read by Monaco, which picks its light or dark base from it.
+  el.style.setProperty('--color-scheme', theme.light ? 'light' : 'dark');
 }

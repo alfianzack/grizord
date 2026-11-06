@@ -1,4 +1,4 @@
-# Grizord
+# Grid Agent
 
 A local control room for Claude Agent SDK sessions. Start agent sessions, watch
 what they are doing right now across a dashboard, and approve or deny each tool
@@ -45,11 +45,37 @@ and no localhost port.
 npm run desktop     # builds the UI + main bundle, selects the Electron ABI, launches
 ```
 
-Each session gets a real shell in its own working directory, tiled so several
-agents can be supervised at once. A shell **outlives its session** so you can
-inspect the work (`git diff`, run the tests yourself) after the agent stops;
-close the tile to kill it. Up to 12 shells stay open, and ended-session shells
-are reaped oldest-first beyond that.
+The window is a sidebar plus a work area, like VS Code's Agents view. The
+sidebar has four parts:
+
+- **Home** — scratch shells that start in your home folder, for things that
+  belong to no project.
+- **Projects** — **Open folder** adds one. Each project lists its chats
+  ("Claude · Chat N"; double-click to rename, ✕ to close) and a **+ New chat**
+  button. Right-click a project → **Remove from sidebar** forgets it; it never
+  touches the folder on disk.
+- **Connections** — saved SSH connections (see below). Click one to open a
+  remote shell.
+- **Agents (SDK)** — the original dashboard of Agent SDK sessions and their
+  permission approvals, unchanged.
+
+A **chat** is the `claude` CLI started in a shell in the project folder. When
+`claude` exits you are left at a prompt in that same folder, so you can inspect
+the work (`git diff`, run the tests yourself) — close the chat to kill the shell.
+Chats are not saved: they are gone when you quit. Projects are kept in
+`grid-agent.db`. The new-chat screen has an agent picker; only Claude exists today,
+and it is greyed out with "not found on PATH" if `claude` isn't installed.
+Starting a chat runs `claude` under your own credentials, so it spends credit
+exactly as if you had typed it yourself.
+
+Each project has a top bar with **Chat**, **Editor** and **Terminal** views of
+that folder. **Ctrl+T** opens the new-chat screen for the current project; **Ctrl+N**
+opens a new terminal in the current project (or in Home when there is none).
+
+Every chat and terminal is a real shell, tiled so several can be supervised at
+once. Up to 24 shells stay open at once — chats, local terminals and remote
+Connection panes share that one pool — and ended-session shells are reaped
+oldest-first beyond that.
 
 The browser build still works and still uses HTTP — `api.ts` and both stream
 hooks pick their transport from whether the Electron bridge is present:
@@ -60,21 +86,22 @@ npm run dev:server && npm run dev:web    # browser, no terminals
 
 ### Connections
 
-The **Connection** tab holds saved SSH connections. Each one stores a name, a
-username, a host, a port and a password; clicking it opens a remote shell in the
-same grid as local terminals, with the same big mode.
+The **Connections** section of the sidebar holds saved SSH connections. Each one
+stores a name, a username, a host, a port and a password; clicking it opens a
+new remote shell in the same grid as local terminals, with the same big mode.
+Hover a connection (or right-click it) for ✎ edit and ✕ delete.
 
 Passwords are encrypted with Windows DPAPI (Electron's `safeStorage`) before
-they reach `grizord.db`, and are unsealed only inside the main process — never
+they reach `grid-agent.db`, and are unsealed only inside the main process — never
 written back to disk, logged, or sent to the renderer, which sends a
 connection id and nothing else. The plaintext does outlive the connect
 attempt itself, though: `ssh2`'s `Client` keeps the config object it was
-given, password included, for as long as that client is open, and Grizord holds
+given, password included, for as long as that client is open, and Grid Agent holds
 the client open for the life of the remote shell so closing its tile can end
 it. That is inherent to the `ssh2` library, not something worth working
 around — the password still never leaves main's process memory.
 
-A connection is kept alive for you. Grizord asks the server for a sign of life
+A connection is kept alive for you. Grid Agent asks the server for a sign of life
 every 30 seconds, so a session you leave sitting is not closed by an idle timer
 on the server or on a firewall in between — there is no need for the usual
 trick of leaving `top` running in a spare shell. The same setting is how a
@@ -90,6 +117,25 @@ rather than prompted — that is the case where continuing would hand your
 password to whoever is in the middle. If you genuinely rebuilt the server,
 delete the connection and add it again.
 
+### Editor
+
+A project's **Editor** view is a VS Code-style editor over its folder (Monaco, bundled — it
+works offline). The explorer on the left creates, renames and deletes files;
+deletes go to the Recycle Bin. Open files sit in a strip above the editor, with
+● marking unsaved ones. **Ctrl+S** saves, **Ctrl+P** finds a file by name,
+**Ctrl+F** searches the open file.
+
+There is no file watcher. If an agent — or anything else — changed a file after
+you opened it, saving does not overwrite it: you get a banner to reload the
+disk version or overwrite it anyway. The explorer's ⟳ re-reads the folder.
+
+The renderer never sends main a path: the folder is chosen in main's own dialog
+and stored in `grid-agent.db` (`editor_root`), and every path after that is
+relative to it and refused if it leaves the folder, symlinks included. Files over
+5 MB and binary files are not opened; they get an "open with the system app"
+button instead. Unsaved edits survive switching views. Removing a project or
+quitting the app with unsaved files asks first.
+
 ## Build a Windows installer
 
 ```bash
@@ -101,12 +147,12 @@ builds the UI and the main bundle, then runs electron-builder.
 
 Two outputs land in `desktop/release/`:
 
-- **`Grizord Setup <version>.exe`** — the installer  (NSIS): choose the install
+- **`Grid Agent Setup <version>.exe`** — the installer  (NSIS): choose the install
   directory, get a desktop shortcut.
-- **`win-unpacked/Grizord.exe`** — the same app, unpacked. Runs directly with no
+- **`win-unpacked/Grid Agent.exe`** — the same app, unpacked. Runs directly with no
   install, and is handy for checking a build before shipping it.
 
-The app stores its database in `%APPDATA%/Grizord`, separate from the development
+The app stores its database in `%APPDATA%/Grid Agent`, separate from the development
 one under `server/`.
 
 Two things the packaging depends on, both easy to break:
@@ -115,7 +161,7 @@ Two things the packaging depends on, both easy to break:
   `better-sqlite3` is swapped to the Electron binary by `scripts/abi.mjs` before
   packaging. Letting electron-builder rebuild from source fails — winpty's build
   script needs a toolchain that is not here — and is unnecessary.
-- **`@grizord/shared` is a devDependency, not a dependency.** It is types-only and
+- **`@grid-agent/shared` is a devDependency, not a dependency.** It is types-only and
   erased at build time; as a workspace link outside `desktop/` it cannot be
   packaged, and listing it as a runtime dependency breaks the build.
 
@@ -170,6 +216,6 @@ agent's permission mode is `default` or `plan`.
 
 ## Docs
 
-- Design: `docs/superpowers/specs/2026-09-17-grizord-agent-monitoring-design.md`
-- Backend plan: `docs/superpowers/plans/2026-09-17-grizord-backend-control-plane.md`
-- UI plan: `docs/superpowers/plans/2026-09-17-grizord-web-ui.md`
+- Design: `docs/superpowers/specs/2026-09-17-grid-agent-agent-monitoring-design.md`
+- Backend plan: `docs/superpowers/plans/2026-09-17-grid-agent-backend-control-plane.md`
+- UI plan: `docs/superpowers/plans/2026-09-17-grid-agent-web-ui.md`

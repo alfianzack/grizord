@@ -1,4 +1,4 @@
-# Grizord SSH Connections — Design
+# Grid Agent SSH Connections — Design
 
 **Date:** 2026-09-17
 **Status:** approved, ready for planning
@@ -6,7 +6,7 @@
 
 ## Goal
 
-Give Grizord a third kind of tab that holds **saved SSH connections**. You store a
+Give Grid Agent a third kind of tab that holds **saved SSH connections**. You store a
 connection once — name, username, host, port, password — and from then on one
 click opens a remote shell in the same terminal grid the local shells use.
 
@@ -24,7 +24,7 @@ Three facts about the existing code decide most of the design:
    id**, and main owns the host, the user and the secret.
 3. Tab layout lives in `localStorage` because it is disposable per-machine UI
    state. Connections are neither disposable nor UI state, so they go in
-   `grizord.db` beside sessions and agents.
+   `grid-agent.db` beside sessions and agents.
 
 ## Decisions taken
 
@@ -78,11 +78,11 @@ remaining tab cannot be closed still applies, and nothing else depends on it.
 
 ### Migration
 
-The storage key moves from `grizord.tabs.v1` to `grizord.tabs.v2`. On first load
+The storage key moves from `grid-agent.tabs.v1` to `grid-agent.tabs.v2`. On first load
 under v2:
 
-1. If `grizord.tabs.v2` exists, use it.
-2. Otherwise read `grizord.tabs.v1`. If it parses as a valid v1 state:
+1. If `grid-agent.tabs.v2` exists, use it.
+2. Otherwise read `grid-agent.tabs.v1`. If it parses as a valid v1 state:
    - keep every tab, its title, its `terminalIds` and the active tab;
    - rename any `terminals` tab whose title is an old auto-assigned connection
      name (`Connection`, or `Connection <n>`) to `Terminal` / `Terminal <n>` —
@@ -239,14 +239,14 @@ union — that union is shared with the HTTP transport used by the browser build
 They get their own channels:
 
 ```
-sshList     'grizord:ssh:list'      → Connection[]
-sshCreate   'grizord:ssh:create'    (ConnectionInput) → Connection
-sshUpdate   'grizord:ssh:update'    (id, ConnectionInput) → Connection
-sshDelete   'grizord:ssh:delete'    (id) → void
-sshConnect  'grizord:ssh:connect'   (id, password?) → { terminalId: string; label: string }
+sshList     'grid-agent:ssh:list'      → Connection[]
+sshCreate   'grid-agent:ssh:create'    (ConnectionInput) → Connection
+sshUpdate   'grid-agent:ssh:update'    (id, ConnectionInput) → Connection
+sshDelete   'grid-agent:ssh:delete'    (id) → void
+sshConnect  'grid-agent:ssh:connect'   (id, password?) → { terminalId: string; label: string }
 ```
 
-`preload.ts` exposes them as `window.grizord.ssh`. `sshConnect` is the only one
+`preload.ts` exposes them as `window.gridAgent.ssh`. `sshConnect` is the only one
 that spawns anything, and it takes an id — never a host, a port or a command.
 
 Its optional second argument is the one place a password crosses IPC, and it

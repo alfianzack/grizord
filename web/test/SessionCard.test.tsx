@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SessionCard } from '@/components/SessionCard';
-import type { SessionSummary } from '@grizord/shared';
+import type { SessionSummary } from '@grid-agent/shared';
 
 function summary(over: Partial<SessionSummary> = {}): SessionSummary {
   return {

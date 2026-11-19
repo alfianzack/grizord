@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { findOnPath, listChatAgents, chatAgentProgram } from '../src/chat-agents.ts';
+import { findOnPath, listChatAgents, chatAgentProgram, chatAgentReadyMarker } from '../src/chat-agents.ts';
 
 describe('chat agents', () => {
   it('finds claude.cmd through PATHEXT on Windows', () => {
@@ -36,5 +36,10 @@ describe('chat agents', () => {
   it('maps only known ids to a program', () => {
     expect(chatAgentProgram('claude')).toBe('claude');
     expect(chatAgentProgram('rm -rf /')).toBeNull();
+  });
+
+  it('gives claude a ready marker that matches its input hint', () => {
+    expect(chatAgentReadyMarker('claude')!.test('?forshortcuts')).toBe(true);
+    expect(chatAgentReadyMarker('nope')).toBeNull();
   });
 });

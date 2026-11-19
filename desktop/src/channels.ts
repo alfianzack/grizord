@@ -61,6 +61,8 @@ export const CHANNELS = {
   projectsRemove: 'grid-agent:project:remove',
   chatAgentsList: 'grid-agent:chat:agents',
   chatStart: 'grid-agent:chat:start',
+  chatDeliver: 'grid-agent:chat:deliver',
+  chatPaste: 'grid-agent:chat:paste',
   ptyCreateProjectTerminal: 'grid-agent:pty:createProjectTerminal',
 } as const;
 

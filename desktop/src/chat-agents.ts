@@ -5,8 +5,12 @@ import type { ChatAgent } from '@grid-agent/shared';
  * an id, and `chatAgentProgram` maps it back, so no renderer-supplied string
  * ever reaches a shell.
  */
-export const CHAT_AGENTS: ReadonlyArray<{ id: string; label: string; program: string }> = [
-  { id: 'claude', label: 'Claude', program: 'claude' },
+export const CHAT_AGENTS: ReadonlyArray<{
+  id: string; label: string; program: string; readyMarker: RegExp;
+}> = [
+  // Matched against whitespace-stripped text, so the input hint "? for shortcuts" is "?forshortcuts".
+  // No g/y flag: the regex is reused with .test().
+  { id: 'claude', label: 'Claude', program: 'claude', readyMarker: /\?forshortcuts/i },
 ];
 
 /**
@@ -51,6 +55,10 @@ export function listChatAgents(
     label: a.label,
     installed: findOnPath(a.program, env, platform, exists) !== null,
   }));
+}
+
+export function chatAgentReadyMarker(id: string): RegExp | null {
+  return CHAT_AGENTS.find((a) => a.id === id)?.readyMarker ?? null;
 }
 
 export function chatAgentProgram(id: string): string | null {

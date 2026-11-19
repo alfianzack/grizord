@@ -389,6 +389,10 @@ function registerIpc() {
     listChatAgents(process.env, process.platform, existsSync));
   ipcMain.handle(CHANNELS.chatStart, (_e, projectId: string, agentId: string) =>
     workspace.startChat(workspaceDeps(), projectId, agentId));
+  ipcMain.handle(CHANNELS.chatDeliver, (_e, chatId: string, agentId: string, text: string) =>
+    workspace.deliverFirstMessage(workspaceDeps(), chatId, agentId, text));
+  ipcMain.handle(CHANNELS.chatPaste, (_e, chatId: string, text: string) =>
+    workspace.pasteIntoChat(workspaceDeps(), chatId, text));
   ipcMain.handle(CHANNELS.ptyCreateProjectTerminal, (_e, projectId: string) =>
     workspace.createProjectTerminal(workspaceDeps(), projectId));
 

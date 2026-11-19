@@ -203,6 +203,10 @@ const api = {
     agents: (): Promise<ChatAgent[]> => ipcRenderer.invoke(CHANNELS.chatAgentsList),
     startChat: (projectId: string, agentId: string): Promise<{ chatId: string; cwd: string }> =>
       ipcRenderer.invoke(CHANNELS.chatStart, projectId, agentId),
+    deliverFirstMessage: (chatId: string, agentId: string, text: string): Promise<'delivered' | 'timed-out'> =>
+      ipcRenderer.invoke(CHANNELS.chatDeliver, chatId, agentId, text),
+    pasteIntoChat: (chatId: string, text: string): Promise<void> =>
+      ipcRenderer.invoke(CHANNELS.chatPaste, chatId, text),
     createTerminal: (projectId: string): Promise<{ terminalId: string; cwd: string }> =>
       ipcRenderer.invoke(CHANNELS.ptyCreateProjectTerminal, projectId),
   },

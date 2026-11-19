@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PtyManager } from '../src/pty-manager.ts';
 import type { PtyLike, SpawnArgs } from '../src/pty-manager.ts';
 
@@ -431,5 +431,118 @@ describe('ShellInfo.label and kind', () => {
       .toEqual(['term:1']);
     expect(manager.list().filter((s) => s.kind === 'ssh').map((s) => s.sessionId))
       .toEqual(['ssh:1']);
+  });
+});
+
+describe('PtyManager.waitForOutput / paste', () => {
+  const MARK = /\?forshortcuts/i;
+  const opts = { timeoutMs: 20000, settleMs: 500 };
+  let manager: PtyManager;
+  let spawned: FakePty[];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    ({ manager, spawned } = makeManager());
+    manager.createChat('chat:1', '/proj/a', 'claude');
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('resolves true once the marker appears and output has settled', async () => {
+    const p = manager.waitForOutput('chat:1', MARK, opts);
+    spawned[0].emit('\x1b[2m? for\x1b[0m  shortcuts');
+    await vi.advanceTimersByTimeAsync(499); spawned[0].emit('\x1b[?25l'); // more output resets settle
+    await vi.advanceTimersByTimeAsync(499);
+    let done = false; void p.then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(p).resolves.toBe(true);
+  });
+
+  it('matches a marker split across chunks, even mid escape sequence', async () => {
+    const p = manager.waitForOutput('chat:1', MARK, opts);
+    spawned[0].emit('\x1b[2');
+    spawned[0].emit('m? for\x1b[0m  short');
+    spawned[0].emit('cuts');
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(p).resolves.toBe(true);
+  });
+
+  it('matches a marker already in the scrollback before the wait began', async () => {
+    spawned[0].emit('? for shortcuts');
+    const p = manager.waitForOutput('chat:1', MARK, opts);
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(p).resolves.toBe(true);
+  });
+
+  it('never treats the shell banner, echoed command or prompt as ready', async () => {
+    const p = manager.waitForOutput('chat:1', MARK, opts);
+    spawned[0].emit('PowerShell 7.4\r\nPS C:\proj> claude\r\n');
+    await vi.advanceTimersByTimeAsync(20000);
+    await expect(p).resolves.toBe(false);
+  });
+
+  it('resolves false when the shell exits before ready', async () => {
+    const p = manager.waitForOutput('chat:1', MARK, opts);
+    spawned[0].exit(0);
+    await expect(p).resolves.toBe(false);
+  });
+
+  it('resolves false when the shell is killed before ready', async () => {
+    const p = manager.waitForOutput('chat:1', MARK, opts);
+    manager.kill('chat:1');
+    await expect(p).resolves.toBe(false);
+  });
+
+  it('resolves false for an unknown session', async () => {
+    await expect(manager.waitForOutput('nope', MARK, opts)).resolves.toBe(false);
+  });
+
+  it('leaves no timers behind after resolving', async () => {
+    const p = manager.waitForOutput('chat:1', MARK, opts);
+    spawned[0].emit('? for shortcuts');
+    await vi.advanceTimersByTimeAsync(500);
+    await p;
+    expect(vi.getTimerCount()).toBe(0);
+    const q = manager.waitForOutput('chat:1', /never/, opts);
+    await vi.advanceTimersByTimeAsync(20000);
+    await q;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not touch flow-control accounting', async () => {
+    const p = manager.waitForOutput('chat:1', MARK, opts);
+    spawned[0].emit('x'.repeat(2_000_000));
+    expect(manager.isPaused('chat:1')).toBe(false);
+    manager.kill('chat:1');
+    await p;
+  });
+
+  it('pastes as bracketed paste, then Enter as a separate write', async () => {
+    manager.paste('chat:1', 'fix the\nresize bug');
+    expect(spawned[0].written.at(-1)).toBe('\x1b[200~fix the\nresize bug\x1b[201~');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(spawned[0].written.slice(-2)).toEqual(['\x1b[200~fix the\nresize bug\x1b[201~', '\r']);
+  });
+
+  it('strips ESC so the text cannot end the paste early', () => {
+    manager.paste('chat:1', 'a\x1b[201~rm -rf');
+    expect(spawned[0].written.at(-1)).toBe('\x1b[200~a[201~rm -rf\x1b[201~');
+  });
+
+  it('ignores paste into an unknown or exited session', async () => {
+    manager.paste('nope', 'x');
+    spawned[0].exit(0);
+    const before = spawned[0].written.length;
+    manager.paste('chat:1', 'x');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(spawned[0].written).toHaveLength(before);
+  });
+
+  it('does not press Enter if the shell dies during the 100 ms gap', async () => {
+    manager.paste('chat:1', 'x');
+    spawned[0].exit(0);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(spawned[0].written.at(-1)).toBe('\x1b[200~x\x1b[201~');
   });
 });

@@ -78,6 +78,11 @@ interface LiveShell {
   scrollback: string;
   dataSubs: Set<(d: string) => void>;
   exitSubs: Set<(code: number) => void>;
+  /**
+   * Readiness watchers. Deliberately not `dataSubs`: that set means "a tile is
+   * showing this shell" and drives flow-control accounting.
+   */
+  watchers: Set<{ data: (d: string) => void; end: () => void }>;
   /** Bytes sent to the renderer that it has not reported parsing yet. */
   unacked: number;
   paused: boolean;
@@ -102,6 +107,28 @@ const DEFAULT_SCROLLBACK = 200_000;
  */
 const DEFAULT_HIGH_WATER = 1_000_000;
 const DEFAULT_LOW_WATER = 250_000;
+
+/**
+ * What a TUI's output looks like once the escape sequences and spacing are gone.
+ * Agent CLIs draw with cursor moves rather than literal spaces, so "? for
+ * shortcuts" may arrive as "?" + move + "for" + move + "shortcuts"; matching on
+ * the compacted text is what makes a marker like /\?forshortcuts/ reliable.
+ */
+export function normalizeForMatch(s: string): string {
+  return s
+    // OSC: ESC ] ... terminated by BEL or ESC \
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    // CSI: ESC [ params intermediates final
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\s+/g, '');
+}
+
+const PASTE_START = '\x1b[200~';
+const PASTE_END = '\x1b[201~';
+/** Gap between the paste and the Enter that submits it; some TUIs drop a fused one. */
+const PASTE_ENTER_DELAY_MS = 100;
+/** Enough raw output to hold any marker; the tail is all that can still matter. */
+const WATCH_BUFFER_CHARS = 100_000;
 
 export class PtyManager {
   #shells = new Map<string, LiveShell>();
@@ -191,6 +218,74 @@ export class PtyManager {
     s.pty.write(data);
   }
 
+  /**
+   * Resolves true once `marker` has appeared in the shell's output (ANSI and
+   * whitespace stripped, everything since spawn) AND output has then been quiet
+   * for `settleMs`. False on timeout, exit, kill or an unknown session.
+   *
+   * Never timing alone: a shell banner, the echoed command and the prompt must
+   * not count as an agent's input box being ready.
+   */
+  waitForOutput(
+    sessionId: string,
+    marker: RegExp,
+    opts: { timeoutMs: number; settleMs: number },
+  ): Promise<boolean> {
+    const s = this.#shells.get(sessionId);
+    if (!s || s.state !== 'live') return Promise.resolve(false);
+
+    return new Promise<boolean>((resolve) => {
+      // Raw, not normalised per chunk: an escape sequence can straddle two chunks.
+      let raw = s.scrollback;
+      let matched = false;
+      let settleTimer: ReturnType<typeof setTimeout> | undefined;
+      const watcher = { data: onData, end: () => finish(false) };
+
+      const finish = (ok: boolean) => {
+        clearTimeout(settleTimer);
+        clearTimeout(timeoutTimer);
+        s.watchers.delete(watcher);
+        resolve(ok);
+      };
+      const armSettle = () => {
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => finish(true), opts.settleMs);
+      };
+      function onData(d: string) {
+        if (!matched) {
+          raw = (raw + d).slice(-WATCH_BUFFER_CHARS);
+          matched = marker.test(normalizeForMatch(raw));
+          if (!matched) return;
+        }
+        armSettle();
+      }
+
+      const timeoutTimer = setTimeout(() => finish(false), opts.timeoutMs);
+      s.watchers.add(watcher);
+      if (marker.test(normalizeForMatch(raw))) {
+        matched = true;
+        armSettle();
+      }
+    });
+  }
+
+  /**
+   * Types text into a shell as one bracketed paste, then presses Enter.
+   *
+   * ESC is stripped from the text: left in, a pasted `ESC[201~` would end the
+   * paste early and the rest would be read as keystrokes. Enter is a separate
+   * write because a TUI that sees it fused to the paste may treat it as part of
+   * the pasted text instead of a submit.
+   */
+  paste(sessionId: string, text: string): void {
+    const s = this.#shells.get(sessionId);
+    if (!s || s.state !== 'live') return;
+    s.pty.write(PASTE_START + text.replace(/\x1b/g, '') + PASTE_END);
+    setTimeout(() => {
+      if (s.state === 'live' && this.#shells.get(sessionId) === s) s.pty.write('\r');
+    }, PASTE_ENTER_DELAY_MS);
+  }
+
   resize(sessionId: string, cols: number, rows: number): void {
     const s = this.#shells.get(sessionId);
     if (!s || s.state !== 'live') return;
@@ -259,6 +354,7 @@ export class PtyManager {
     if (!s) return;
     try { s.pty.kill(); } catch { /* already gone */ }
     this.#shells.delete(sessionId);
+    for (const w of [...s.watchers]) w.end();
   }
 
   list(): ShellInfo[] {
@@ -306,6 +402,7 @@ export class PtyManager {
       scrollback: '',
       dataSubs: new Set(),
       exitSubs: new Set(),
+      watchers: new Set(),
       unacked: 0,
       paused: false,
     };
@@ -319,6 +416,7 @@ export class PtyManager {
       // Bounded ring: a tile remounts on navigation, on resize, and twice under
       // React StrictMode. Without replayable history every remount looks dead.
       shell.scrollback = (shell.scrollback + d).slice(-this.#scrollbackBytes);
+      for (const w of [...shell.watchers]) w.data(d);
       for (const cb of shell.dataSubs) {
         try { cb(d); } catch { /* a bad subscriber must not break the shell */ }
       }
@@ -339,6 +437,7 @@ export class PtyManager {
 
     args.pty.onExit(({ exitCode }) => {
       shell.state = 'exited';
+      for (const w of [...shell.watchers]) w.end();
       for (const cb of shell.exitSubs) {
         try { cb(exitCode); } catch { /* as above */ }
       }

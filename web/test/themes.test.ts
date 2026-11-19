@@ -11,15 +11,31 @@ import {
 beforeEach(() => { localStorage.clear(); });
 
 describe('Grid Agent themes', () => {
-  it('ships six, one of them light', () => {
-    expect(THEMES).toHaveLength(6);
+  it('ships seven, one of them light', () => {
+    expect(THEMES).toHaveLength(7);
     expect(themeById('light').panel).toBe('#ffffff');
     expect(themeById('light').text).toBe('#111111');
   });
 
-  it('defaults to navy, the colour that was asked for', () => {
-    expect(DEFAULT_THEME_ID).toBe('navy');
+  it('defaults to the claude theme', () => {
+    expect(DEFAULT_THEME_ID).toBe('claude');
+    expect(loadThemeId()).toBe('claude');
+    expect(themeById('claude').bg).toBe('#262624');
     expect(themeById('navy').bg).toBe('#16233d');
+  });
+
+  it('keeps a saved navy choice', () => {
+    saveThemeId('navy');
+    expect(loadThemeId()).toBe('navy');
+  });
+
+  it('writes --color-sidebar, falling back to bg', () => {
+    const a = document.createElement('div');
+    applyTheme(themeById('claude'), a);
+    expect(a.style.getPropertyValue('--color-sidebar')).toBe('#1f1e1d');
+    const b = document.createElement('div');
+    applyTheme(themeById('navy'), b);
+    expect(b.style.getPropertyValue('--color-sidebar')).toBe('#16233d');
   });
 
   it('gives every theme its own on-page text colour', () => {

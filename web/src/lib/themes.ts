@@ -12,6 +12,8 @@ export interface Theme {
   id: string;
   name: string;
   bg: string;
+  /** Sidebar surface; falls back to bg. */
+  sidebar?: string;
   panel: string;
   border: string;
   text: string;
@@ -28,6 +30,13 @@ export interface Theme {
 }
 
 export const THEMES: Theme[] = [
+  {
+    id: 'claude', name: 'Claude',
+    bg: '#262624', sidebar: '#1f1e1d', panel: '#30302e', border: '#3a3936',
+    text: '#e8e6dc', muted: '#a3a198',
+    onBg: '#e8e6dc', onBgMuted: '#a3a198',
+    accent: '#d97757', run: '#7fb069', wait: '#e0b44c', err: '#e5645a',
+  },
   {
     id: 'navy', name: 'Navy',
     bg: '#16233d', panel: '#1e2f4f', border: '#2d4269',
@@ -75,7 +84,7 @@ export const THEMES: Theme[] = [
 ];
 
 export const THEME_KEY = 'grid-agent.theme.v1';
-export const DEFAULT_THEME_ID = 'navy';
+export const DEFAULT_THEME_ID = 'claude';
 
 export function themeById(id: string): Theme {
   return THEMES.find((t) => t.id === id) ?? THEMES[0];
@@ -109,6 +118,7 @@ export function applyTheme(theme: Theme, root?: HTMLElement): void {
   const el = root ?? (typeof document === 'undefined' ? null : document.documentElement);
   if (!el) return;
   el.style.setProperty('--color-bg', theme.bg);
+  el.style.setProperty('--color-sidebar', theme.sidebar ?? theme.bg);
   el.style.setProperty('--color-panel', theme.panel);
   el.style.setProperty('--color-border', theme.border);
   el.style.setProperty('--color-text', theme.text);

@@ -13,19 +13,20 @@
  * dark page and a bright one.
  */
 @theme {
-  /* Defaults only — ThemeButton writes the chosen theme onto :root at runtime,
+  /* Defaults only — the settings menu writes the chosen theme onto :root at runtime,
      and every component reads these through var(). */
-  --color-bg: #16233d;
-  --color-panel: #1e2f4f;
-  --color-border: #2d4269;
-  --color-text: #e8edf6;
-  --color-muted: #9fb0cb;
-  --color-on-bg: #e8edf6;
-  --color-on-bg-muted: #9fb0cb;
-  --color-accent: #5b9dff;
-  --color-run: #4ade80;
-  --color-wait: #fbbf24;
-  --color-err: #ff6b6b;
+  --color-bg: #262624;
+  --color-sidebar: #1f1e1d;
+  --color-panel: #30302e;
+  --color-border: #3a3936;
+  --color-text: #e8e6dc;
+  --color-muted: #a3a198;
+  --color-on-bg: #e8e6dc;
+  --color-on-bg-muted: #a3a198;
+  --color-accent: #d97757;
+  --color-run: #7fb069;
+  --color-wait: #e0b44c;
+  --color-err: #e5645a;
 }
 
 /* The frame around a terminal pane. schemes.ts overwrites this on :root with

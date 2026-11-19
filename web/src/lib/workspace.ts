@@ -36,12 +36,16 @@ export interface ProjectUi {
   activeChatId: string | null;
 }
 
+export type SidebarTab = 'chats' | 'servers';
+
 export interface WorkspaceState {
   selection: Selection;
   projects: Record<string, ProjectUi>;
   homeTerminalIds: string[];
   /** Project ids whose chat list is unfolded in the sidebar. */
   expanded: string[];
+  /** Which sidebar tab is showing. Optional so layouts stored before it existed still load; absent means 'chats'. */
+  sidebarTab?: SidebarTab;
 }
 
 export const WORKSPACE_KEY = 'grid-agent.workspace.v1';
@@ -101,13 +105,31 @@ function nextChatNumber(chats: Chat[]): number {
   return max + 1;
 }
 
+export function sidebarTabOf(s: WorkspaceState): SidebarTab {
+  return s.sidebarTab ?? 'chats';
+}
+
+export function setSidebarTab(s: WorkspaceState, sidebarTab: SidebarTab): WorkspaceState {
+  return { ...s, sidebarTab };
+}
+
+const TITLE_MAX = 40;
+
+/** A chat title from the task it was started with: the first non-blank line, tidied and capped. */
+export function titleFromMessage(text: string): string | null {
+  const line = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).find((l) => l !== '');
+  if (!line) return null;
+  return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1)}…` : line;
+}
+
 export function addChat(
   s: WorkspaceState, projectId: string,
-  chat: { id: string; agentId: string; agentLabel: string },
+  chat: { id: string; agentId: string; agentLabel: string; title?: string },
 ): WorkspaceState {
+  const { title, ...rest } = chat;
   const next = withProject(s, projectId, (p) => ({
     ...p,
-    chats: [...p.chats, { ...chat, title: `${chat.agentLabel} · Chat ${nextChatNumber(p.chats)}` }],
+    chats: [...p.chats, { ...rest, title: title ?? `${chat.agentLabel} · Chat ${nextChatNumber(p.chats)}` }],
     view: 'chat',
     activeChatId: chat.id,
   }));
@@ -247,7 +269,8 @@ function isWorkspace(v: unknown): v is WorkspaceState {
     && !!s.projects && typeof s.projects === 'object' && !Array.isArray(s.projects)
     && Object.values(s.projects).every(isProjectUi)
     && isStringArray(s.homeTerminalIds)
-    && isStringArray(s.expanded);
+    && isStringArray(s.expanded)
+    && (s.sidebarTab === undefined || s.sidebarTab === 'chats' || s.sidebarTab === 'servers');
 }
 
 /** The Editor tabs' folders in a stored tabs v2 layout; anything malformed is skipped. */

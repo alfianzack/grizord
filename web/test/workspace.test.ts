@@ -3,6 +3,7 @@ import {
   initialWorkspace, select, addChat, renameChat, removeChat, addProjectTerminal,
   addHomeTerminal, removeTerminal, reconcileShells, dropProject, shellsOf,
   loadWorkspace, saveWorkspace, WORKSPACE_KEY,
+  setSidebarTab, sidebarTabOf, titleFromMessage,
 } from '@/lib/workspace';
 
 const claude = (id: string) => ({ id, agentId: 'claude', agentLabel: 'Claude' });
@@ -125,5 +126,40 @@ describe('persistence', () => {
     const { state, migratedRootIds } = loadWorkspace();
     expect(state.selection).toEqual({ kind: 'home' });
     expect(migratedRootIds).toEqual([]);
+  });
+});
+
+describe('sidebar tab and titles', () => {
+  const stateWithOneChat = addChat(initialWorkspace(), 'p1', claude('c1'));
+
+  it('loads a workspace stored before sidebarTab existed, chats intact', () => {
+    localStorage.setItem(WORKSPACE_KEY, JSON.stringify(stateWithOneChat));
+    const { state } = loadWorkspace();
+    expect(state.projects.p1.chats).toHaveLength(1);
+    expect(sidebarTabOf(state)).toBe('chats');
+  });
+
+  it('rejects a stored sidebarTab that is not chats or servers', () => {
+    localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ ...stateWithOneChat, sidebarTab: 'bogus' }));
+    expect(loadWorkspace().state).toEqual(initialWorkspace());
+  });
+
+  it('round-trips sidebarTab', () => {
+    saveWorkspace(setSidebarTab(stateWithOneChat, 'servers'));
+    const { state } = loadWorkspace();
+    expect(sidebarTabOf(state)).toBe('servers');
+    expect(state.projects.p1.chats).toHaveLength(1);
+  });
+
+  it('titles a chat from its first message', () => {
+    expect(titleFromMessage('\n  fix   the resize bug\nmore')).toBe('fix the resize bug');
+    expect(titleFromMessage('x'.repeat(50))).toBe('x'.repeat(39) + '…');
+    expect(titleFromMessage('  \n ')).toBeNull();
+  });
+
+  it('addChat uses a given title and still numbers untitled chats', () => {
+    let s = addChat(initialWorkspace(), 'p1', { ...claude('c1'), title: 'fix the bug' });
+    s = addChat(s, 'p1', claude('c2'));
+    expect(s.projects.p1.chats.map((c) => c.title)).toEqual(['fix the bug', 'Claude · Chat 1']);
   });
 });

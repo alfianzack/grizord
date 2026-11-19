@@ -7,7 +7,8 @@
  */
 
 import type {
-  ChatAgent, Connection, ConnectionInput, EditorEntry, EditorFile, EditorRoot, EditorSearchOptions,
+  ChatAgent, Connection, ConnectionInput, EditorEntry, EditorFile, EditorReplaceResult,
+  EditorReplaceTarget, EditorRoot, EditorSearchFile, EditorSearchOptions,
   EditorSearchResult, EditorWriteResult, Project,
 } from '@grid-agent/shared';
 
@@ -64,8 +65,19 @@ export interface GridAgentBridge {
     root(rootId: string): Promise<EditorRoot | null>;
     list(rootId: string, dir: string): Promise<EditorEntry[]>;
     listAll(rootId: string): Promise<string[]>;
-    /** Text search across the folder; rejects with the message of an invalid regex. */
-    search(rootId: string, query: string, opts: EditorSearchOptions): Promise<EditorSearchResult>;
+    /**
+     * Text search across the folder; rejects with the message of an invalid
+     * regex. `onProgress` gets files with hits while it is still running.
+     */
+    search(
+      rootId: string, query: string, opts: EditorSearchOptions,
+      onProgress?: (files: EditorSearchFile[]) => void,
+    ): Promise<EditorSearchResult>;
+    /** Replaces the query's matches in the targets, on disk. */
+    replace(
+      rootId: string, query: string, opts: EditorSearchOptions, replace: string, preserveCase: boolean,
+      targets: EditorReplaceTarget[],
+    ): Promise<EditorReplaceResult>;
     /** mtime of each file, null when gone. Polled to auto-reload files changed on disk. */
     stat(rootId: string, files: string[]): Promise<Record<string, number | null>>;
     read(rootId: string, file: string): Promise<EditorFile>;

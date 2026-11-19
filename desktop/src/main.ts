@@ -31,7 +31,9 @@ import { connectConnection } from './ssh-service.js';
 import {
   migrateUserData, renameStorageKeys, storageWriteScript, DB_FILE, ORIGIN, LEGACY_ORIGIN,
 } from './legacy-migration.js';
-import type { ConnectionInput, EditorSearchOptions } from '@grid-agent/shared';
+import type {
+  ConnectionInput, EditorReplaceTarget, EditorSearchFile, EditorSearchOptions,
+} from '@grid-agent/shared';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 
@@ -209,7 +211,10 @@ function registerIpc() {
     ptys.create(sessionId);
   });
 
-  ipcMain.on(CHANNELS.ptyWrite, (_e, id: string, data: string) => ptys?.write(id, data));
+  ipcMain.on(CHANNELS.ptyWrite, (_e, id: string, data: string) => {
+    trace?.note(id, `input ${data.length}B${ptys?.isPaused(id) ? ' (shell PAUSED)' : ''}`);
+    ptys?.write(id, data);
+  });
   // The renderer reporting that xterm finished parsing that many bytes. Without
   // it a shell out-running the terminal fills xterm's write buffer until it
   // throws and the tile stops rendering for good.
@@ -391,8 +396,34 @@ function registerIpc() {
   ipcMain.handle(CHANNELS.editorList, (_e, id: string, rel: string) =>
     editorFs.listDir(rootPath(id), rel));
   ipcMain.handle(CHANNELS.editorListAll, (_e, id: string) => editorFs.listAllFiles(rootPath(id)));
-  ipcMain.handle(CHANNELS.editorSearch, (_e, id: string, query: string, opts: EditorSearchOptions) =>
-    editorFs.searchText(rootPath(id), String(query ?? ''), opts ?? {}));
+  // The panel searches as the operator types: a newer search for the same
+  // folder abandons the one before it instead of queueing behind it.
+  const runningSearches = new Map<string, AbortController>();
+  ipcMain.handle(CHANNELS.editorSearch, async (
+    e, id: string, query: string, opts: EditorSearchOptions, token?: string,
+  ) => {
+    const key = `${e.sender.id}:${id}`;
+    runningSearches.get(key)?.abort();
+    const ctrl = new AbortController();
+    runningSearches.set(key, ctrl);
+    // Files with hits go out as they are found, tagged with the caller's token
+    // so the renderer can tell this search's batches from a stale one's.
+    const onFiles = typeof token === 'string'
+      ? (files: EditorSearchFile[]) => { if (!e.sender.isDestroyed()) e.sender.send(CHANNELS.editorSearchProgress, token, files); }
+      : undefined;
+    try {
+      return await editorFs.searchText(rootPath(id), String(query ?? ''), opts ?? {}, { signal: ctrl.signal, onFiles });
+    } finally {
+      if (runningSearches.get(key) === ctrl) runningSearches.delete(key);
+    }
+  });
+  ipcMain.handle(CHANNELS.editorReplace, (
+    _e, id: string, query: string, opts: EditorSearchOptions, replace: string, preserveCase: boolean,
+    targets: EditorReplaceTarget[],
+  ) => editorFs.replaceInFiles(
+    rootPath(id), String(query ?? ''), opts ?? {}, String(replace ?? ''), preserveCase === true,
+    Array.isArray(targets) ? targets : [],
+  ));
   ipcMain.handle(CHANNELS.editorStat, (_e, id: string, rels: string[]) =>
     editorFs.statFiles(rootPath(id), Array.isArray(rels) ? rels : []));
   ipcMain.handle(CHANNELS.editorRead, (_e, id: string, rel: string) =>
@@ -443,6 +474,7 @@ async function boot() {
     // Captured, not read through the mutable module binding: the callback
     // outlives this scope and must not depend on `trace` still being set.
     trace: ((t) => (t ? (id: string, chunk: string) => t.write(id, chunk) : undefined))(trace),
+    traceNote: ((t) => (t ? (id: string, text: string) => t.note(id, text) : undefined))(trace),
   });
 
   registerIpc();

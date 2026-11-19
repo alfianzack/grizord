@@ -1,8 +1,10 @@
 import * as fsp from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type {
-  EditorEntry, EditorFile, EditorSearchHit, EditorSearchOptions, EditorSearchResult, EditorWriteResult,
+  EditorEntry, EditorFile, EditorReplaceResult, EditorReplaceTarget, EditorSearchFile, EditorSearchHit,
+  EditorSearchOptions, EditorSearchResult, EditorWriteResult,
 } from '@grid-agent/shared';
+import { escapeRegex, replacementFor, searchRegex } from '@grid-agent/shared/src/search';
 
 /**
  * File access for Editor tabs.
@@ -21,7 +23,12 @@ export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_LISTED_FILES = 20_000;
 
 /** Folders nobody opens by hand, and the ones that make a walk slow. */
-const SKIPPED_DIRS = new Set(['.git', 'node_modules', 'dist', '.next', 'out']);
+const SKIPPED_DIRS = new Set([
+  '.git', 'node_modules', 'dist', '.next', 'out',
+  // Third-party code (Composer, Go modules) and tool caches: often tens of
+  // thousands of files, and a search through them buries the project's own.
+  'vendor', '.venv', '__pycache__', '.idea', 'coverage',
+]);
 
 function within(base: string, target: string): boolean {
   const r = relative(base, target);
@@ -167,10 +174,8 @@ export async function listAllFiles(root: string, cap = MAX_LISTED_FILES): Promis
 /** A search across a big tree must come back with something, not everything. */
 export const MAX_SEARCH_HITS = 2_000;
 const MAX_PREVIEW_CHARS = 200;
-
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+/** Characters of the line shown before the match in a result row. */
+const PREVIEW_LEAD = 40;
 
 /**
  * One path pattern. A pattern with `*` or `?` is a glob — `*` stays inside a
@@ -205,59 +210,173 @@ function anyOf(list: string | undefined): ((path: string) => boolean) | null {
   return (path) => tests.some((t) => t(path));
 }
 
-/** The query as a global regex. Throws on an invalid regex, with its message. */
-export function searchRegex(query: string, opts: EditorSearchOptions = {}): RegExp {
-  let source = opts.regex ? query : escapeRegex(query);
-  if (opts.wholeWord) source = `\\b(?:${source})\\b`;
-  return new RegExp(source, opts.matchCase ? 'g' : 'gi');
+export { searchRegex };
+
+/** Files read at once. One at a time made a big tree take minutes. */
+const SEARCH_CONCURRENCY = 32;
+
+/** A search still running after this answers with what it has, marked truncated. */
+export const SEARCH_TIME_BUDGET_MS = 15_000;
+
+/**
+ * Extensions that are never text. The NUL sniff would reject them anyway, but
+ * only after reading them whole — and a folder of jars and executables is
+ * hundreds of megabytes the search has no business touching.
+ */
+const BINARY_EXTS = new Set([
+  'exe', 'dll', 'so', 'dylib', 'bin', 'o', 'a', 'lib', 'obj', 'class', 'jar', 'war', 'ear', 'pyc', 'wasm',
+  'zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'tar',
+  'png', 'jpg', 'jpeg', 'gif', 'bmp', 'ico', 'webp', 'tif', 'tiff', 'psd',
+  'ttf', 'otf', 'woff', 'woff2', 'eot',
+  'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
+  'mp3', 'mp4', 'wav', 'ogg', 'avi', 'mov', 'webm',
+  'jasper', 'db', 'sqlite', 'mdb',
+]);
+
+export function isBinaryName(path: string): boolean {
+  const dot = path.lastIndexOf('.');
+  return dot > path.lastIndexOf('/') && BINARY_EXTS.has(path.slice(dot + 1).toLowerCase());
+}
+
+/** The text of a searchable file, or null for a missing, huge or binary one. */
+async function readSearchable(abs: string): Promise<string | null> {
+  const st = await fsp.stat(abs).catch(() => null);
+  if (!st || st.size > MAX_FILE_BYTES) return null;
+  const buf = await fsp.readFile(abs).catch(() => null);
+  if (!buf || buf.subarray(0, 8000).includes(0)) return null;
+  return buf.toString('utf8');
+}
+
+export interface SearchLimits {
+  /** Stop after this many hits. */
+  cap?: number;
+  /** Lets a newer search abandon this one. */
+  signal?: AbortSignal;
+  /** Answer with what was found, marked truncated, after this long. */
+  budgetMs?: number;
+  /** Called with each batch of files that had hits, as they are found. */
+  onFiles?: (files: EditorSearchFile[]) => void;
 }
 
 /**
  * Global text search, for the editor's search panel. Walks the same files as
  * Quick Open, skips binaries and files too large to open, and stops at
  * `cap` hits so a one-letter query cannot flood the renderer.
+ *
+ * Files are read in parallel batches but matched in walk order, so the hits a
+ * cap keeps are always the first ones, and `onFiles` streams them in that
+ * order. `signal` lets a newer search abandon this one — the panel searches as
+ * the operator types, and a stale walk must not keep the disk busy — and
+ * `budgetMs` bounds how long the operator waits.
  */
 export async function searchText(
-  root: string, query: string, opts: EditorSearchOptions = {}, cap = MAX_SEARCH_HITS,
+  root: string, query: string, opts: EditorSearchOptions = {},
+  { cap = MAX_SEARCH_HITS, signal, budgetMs = SEARCH_TIME_BUDGET_MS, onFiles }: SearchLimits = {},
 ): Promise<EditorSearchResult> {
   if (!query) return { files: [], truncated: false };
   const rx = searchRegex(query, opts);
   const include = anyOf(opts.include);
   const exclude = anyOf(opts.exclude);
+  const deadline = Date.now() + budgetMs;
 
-  const files: EditorSearchResult['files'] = [];
+  const candidates = (await listAllFiles(root))
+    .filter((rel) => !isBinaryName(rel) && (!include || include(rel)) && !(exclude && exclude(rel)));
+
+  const files: EditorSearchFile[] = [];
   let total = 0;
-  for (const rel of await listAllFiles(root)) {
-    if (include && !include(rel)) continue;
-    if (exclude && exclude(rel)) continue;
-    const abs = join(root, rel);
-    const st = await fsp.stat(abs).catch(() => null);
-    if (!st || st.size > MAX_FILE_BYTES) continue;
-    const buf = await fsp.readFile(abs).catch(() => null);
-    if (!buf || buf.subarray(0, 8000).includes(0)) continue;
+  for (let b = 0; b < candidates.length; b += SEARCH_CONCURRENCY) {
+    if (signal?.aborted) throw new Error('search cancelled');
+    if (Date.now() > deadline) return { files, truncated: true };
+    const batch = candidates.slice(b, b + SEARCH_CONCURRENCY);
+    const texts = await Promise.all(batch.map((rel) => readSearchable(join(root, rel))));
+    if (signal?.aborted) throw new Error('search cancelled');
 
-    const hits: EditorSearchHit[] = [];
-    const lines = buf.toString('utf8').split(/\r?\n/);
-    for (let i = 0; i < lines.length && total < cap; i++) {
-      const line = lines[i];
-      rx.lastIndex = 0;
-      for (let m = rx.exec(line); m && total < cap; m = rx.exec(line)) {
-        // An empty match (a regex like `x*`) would loop forever on the same index.
-        if (m[0].length === 0) { rx.lastIndex++; continue; }
-        const start = Math.max(0, m.index - 40);
-        hits.push({
-          line: i + 1,
-          column: m.index + 1,
-          length: m[0].length,
-          preview: (start > 0 ? '…' : '') + line.slice(start, start + MAX_PREVIEW_CHARS).trimEnd(),
-        });
-        total++;
+    const found: EditorSearchFile[] = [];
+    for (let k = 0; k < batch.length && total < cap; k++) {
+      const text = texts[k];
+      if (text === null) continue;
+      const hits: EditorSearchHit[] = [];
+      const lines = text.split(/\r?\n/);
+      for (let i = 0; i < lines.length && total < cap; i++) {
+        const line = lines[i];
+        rx.lastIndex = 0;
+        for (let m = rx.exec(line); m && total < cap; m = rx.exec(line)) {
+          // An empty match (a regex like `x*`) would loop forever on the same index.
+          if (m[0].length === 0) { rx.lastIndex++; continue; }
+          const start = Math.max(0, m.index - PREVIEW_LEAD);
+          const lead = start > 0 ? '…' : '';
+          hits.push({
+            line: i + 1,
+            column: m.index + 1,
+            length: m[0].length,
+            preview: lead + line.slice(start, start + MAX_PREVIEW_CHARS).trimEnd(),
+            previewOffset: lead.length + m.index - start,
+          });
+          total++;
+        }
       }
+      if (hits.length) found.push({ path: batch[k], hits });
     }
-    if (hits.length) files.push({ path: rel, hits });
+    files.push(...found);
+    if (found.length) onFiles?.(found);
     if (total >= cap) return { files, truncated: true };
   }
   return { files, truncated: false };
+}
+
+/**
+ * Replaces the query's matches in the target files, the same matches the
+ * search found: line by line, with the same regex. A target that names hits
+ * replaces only a match that still starts at that line and column with that
+ * length, so a file edited since the search is not changed blindly. Line
+ * endings are kept as they are.
+ */
+export async function replaceInFiles(
+  root: string, query: string, opts: EditorSearchOptions, replace: string, preserveCase: boolean,
+  targets: EditorReplaceTarget[],
+): Promise<EditorReplaceResult> {
+  const result: EditorReplaceResult = { replaced: 0, files: 0, skipped: [] };
+  if (!query) return result;
+  const rx = searchRegex(query, opts);
+
+  for (const t of targets) {
+    let abs: string;
+    try {
+      abs = await resolveInside(root, t.path);
+    } catch (e) {
+      result.skipped.push({ path: t.path, reason: (e as Error).message });
+      continue;
+    }
+    const text = await readSearchable(abs);
+    if (text === null) {
+      result.skipped.push({ path: t.path, reason: 'could not be read as text' });
+      continue;
+    }
+    const wanted = t.hits ? new Set(t.hits.map((h) => `${h.line}:${h.column}:${h.length}`)) : null;
+    // Odd indexes are the line endings, kept exactly as they were.
+    const parts = text.split(/(\r?\n)/);
+    let count = 0;
+    for (let p = 0; p < parts.length; p += 2) {
+      const lineNo = p / 2 + 1;
+      const line = parts[p];
+      let out = '';
+      let last = 0;
+      rx.lastIndex = 0;
+      for (let m = rx.exec(line); m; m = rx.exec(line)) {
+        if (m[0].length === 0) { rx.lastIndex++; continue; }
+        if (wanted && !wanted.has(`${lineNo}:${m.index + 1}:${m[0].length}`)) continue;
+        out += line.slice(last, m.index) + replacementFor(m, replace, !!opts.regex, preserveCase);
+        last = m.index + m[0].length;
+        count++;
+      }
+      if (last > 0) parts[p] = out + line.slice(last);
+    }
+    if (count === 0) continue;
+    await fsp.writeFile(abs, parts.join(''), 'utf8');
+    result.replaced += count;
+    result.files++;
+  }
+  return result;
 }
 
 /**

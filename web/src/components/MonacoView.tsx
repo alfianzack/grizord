@@ -40,6 +40,8 @@ interface Props {
   onSave: () => void;
   onQuickOpen: () => void;
   onSearch: () => void;
+  /** Ctrl+Shift+H: search with Replace open. */
+  onReplace: () => void;
 }
 
 type MonacoNs = typeof Monaco;
@@ -105,7 +107,7 @@ function applyTheme(monaco: MonacoNs) {
 }
 
 export const MonacoView = forwardRef<MonacoViewHandle, Props>(function MonacoView(
-  { scope, onDirtyChange, onSave, onQuickOpen, onSearch },
+  { scope, onDirtyChange, onSave, onQuickOpen, onSearch, onReplace },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null);
@@ -117,8 +119,8 @@ export const MonacoView = forwardRef<MonacoViewHandle, Props>(function MonacoVie
   const pending = useRef<Array<() => void>>([]);
 
   // The callbacks change identity every render; Monaco's listeners are set up once.
-  const handlers = useRef({ onDirtyChange, onSave, onQuickOpen, onSearch });
-  handlers.current = { onDirtyChange, onSave, onQuickOpen, onSearch };
+  const handlers = useRef({ onDirtyChange, onSave, onQuickOpen, onSearch, onReplace });
+  handlers.current = { onDirtyChange, onSave, onQuickOpen, onSearch, onReplace };
 
   useEffect(() => {
     let disposed = false;
@@ -149,6 +151,8 @@ export const MonacoView = forwardRef<MonacoViewHandle, Props>(function MonacoVie
         ['grid-agent.quickOpen', monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP, () => handlers.current.onQuickOpen()],
         ['grid-agent.search', monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyF,
           () => handlers.current.onSearch()],
+        ['grid-agent.replaceInFiles', monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyH,
+          () => handlers.current.onReplace()],
       ];
       for (const [id, key, run] of actions) {
         editor.addAction({ id, label: id, keybindings: [key], run });

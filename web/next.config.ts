@@ -9,6 +9,9 @@ const config: NextConfig = {
   reactStrictMode: true,
   output: 'export',
   images: { unoptimized: true },
+  // The search/replace rules in shared/src/search.ts are TS source the editor
+  // runs, not just types, so Next has to compile them.
+  transpilePackages: ['@grid-agent/shared'],
 };
 
 export default config;

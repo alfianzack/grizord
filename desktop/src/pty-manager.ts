@@ -59,6 +59,8 @@ export interface PtyManagerDeps {
    * it. Off in normal use; see `pty-trace.ts`.
    */
   trace?: (sessionId: string, chunk: string) => void;
+  /** Diagnostic events (flow-control pause/resume). Off in normal use. */
+  traceNote?: (sessionId: string, text: string) => void;
 }
 
 interface LiveShell {
@@ -226,9 +228,15 @@ export class PtyManager {
     if (s.paused && s.unacked <= this.#lowWater) this.#resume(s);
   }
 
+  /** Diagnostics only: whether flow control is currently holding this shell. */
+  isPaused(sessionId: string): boolean {
+    return this.#shells.get(sessionId)?.paused ?? false;
+  }
+
   #resume(s: LiveShell): void {
     if (!s.paused) return;
     s.paused = false;
+    this.#deps.traceNote?.(s.sessionId, `resumed at ${s.unacked}B unacked`);
     try { s.pty.resume?.(); } catch { /* already gone */ }
   }
 
@@ -321,6 +329,7 @@ export class PtyManager {
       shell.unacked += d.length;
       if (!shell.paused && shell.unacked > this.#highWater) {
         shell.paused = true;
+        this.#deps.traceNote?.(args.sessionId, `PAUSED at ${shell.unacked}B unacked`);
         // Pausing only stops us reading; the shell blocks on its own pipe and
         // no output is lost, which is the whole point of doing it here rather
         // than dropping chunks further down.

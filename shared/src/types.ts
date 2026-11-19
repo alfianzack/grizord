@@ -209,10 +209,35 @@ export interface EditorSearchHit {
   length: number;
   /** The matching line, trimmed to a readable width. */
   preview: string;
+  /** Where the match starts inside `preview` (0-based), for highlighting it. */
+  previewOffset: number;
+}
+
+export interface EditorSearchFile {
+  path: string;
+  hits: EditorSearchHit[];
 }
 
 export interface EditorSearchResult {
-  files: Array<{ path: string; hits: EditorSearchHit[] }>;
+  files: EditorSearchFile[];
   /** True when a cap cut the search short. */
   truncated: boolean;
+}
+
+/**
+ * What a replace touches: a file, and optionally just some of its matches. With
+ * no `hits`, every match of the query in the file is replaced.
+ */
+export interface EditorReplaceTarget {
+  path: string;
+  hits?: Array<{ line: number; column: number; length: number }>;
+}
+
+export interface EditorReplaceResult {
+  /** Matches replaced. */
+  replaced: number;
+  /** Files written. */
+  files: number;
+  /** Files left alone, with why: unsaved edits, gone, unreadable. */
+  skipped: Array<{ path: string; reason: string }>;
 }

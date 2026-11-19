@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   resolveInside, listDir, readFile, writeFile, createFile, createDir,
-  renamePath, removePath, listAllFiles, MAX_FILE_BYTES, searchText, pathMatcher, statFiles,
+  renamePath, removePath, listAllFiles, MAX_FILE_BYTES, searchText, pathMatcher, statFiles, replaceInFiles,
 } from '../src/fs-service.ts';
 
 let root: string;
@@ -242,9 +242,91 @@ describe('searchText', () => {
   });
 
   it('stops at the cap and says so', async () => {
-    const r = await searchText(root, 'o', {}, 2);
+    const r = await searchText(root, 'o', {}, { cap: 2 });
     expect(r.truncated).toBe(true);
     expect(r.files.flatMap((f) => f.hits)).toHaveLength(2);
+  });
+
+  it('skips vendor folders', async () => {
+    mkdirSync(join(root, 'vendor'));
+    writeFileSync(join(root, 'vendor', 'lib.php'), 'foo\n');
+    expect((await searchText(root, 'foo')).files.map((f) => f.path)).not.toContain('vendor/lib.php');
+  });
+
+  it('keeps walk order across parallel batches', async () => {
+    mkdirSync(join(root, 'many'));
+    for (let i = 0; i < 80; i++) writeFileSync(join(root, 'many', `f${String(i).padStart(2, '0')}.txt`), 'needle\n');
+    const r = await searchText(root, 'needle', {}, { cap: 50 });
+    expect(r.truncated).toBe(true);
+    const paths = r.files.map((f) => f.path);
+    expect(paths).toHaveLength(50);
+    expect(paths).toEqual([...paths].sort());
+  });
+
+  it('gives up when aborted, and answers truncated when out of time', async () => {
+    const ctrl = new AbortController();
+    ctrl.abort();
+    await expect(searchText(root, 'foo', {}, { signal: ctrl.signal })).rejects.toThrow('cancelled');
+    const late = await searchText(root, 'foo', {}, { budgetMs: -1 });
+    expect(late).toEqual({ files: [], truncated: true });
+  });
+
+  it('streams files with hits as it goes, matching the final result', async () => {
+    mkdirSync(join(root, 'many'));
+    for (let i = 0; i < 70; i++) writeFileSync(join(root, 'many', `f${String(i).padStart(2, '0')}.txt`), 'foo\n');
+    const streamed: string[] = [];
+    let batches = 0;
+    const r = await searchText(root, 'foo', {}, { onFiles: (fs) => { batches++; streamed.push(...fs.map((f) => f.path)); } });
+    expect(batches).toBeGreaterThan(1);
+    expect(streamed).toEqual(r.files.map((f) => f.path));
+  });
+
+  it('says where the match sits in the preview', async () => {
+    writeFileSync(join(root, 'long.txt'), `${'x'.repeat(100)}needle tail\n`);
+    const hit = (await searchText(root, 'needle', { include: 'long.txt' })).files[0].hits[0];
+    expect(hit.preview.slice(hit.previewOffset, hit.previewOffset + hit.length)).toBe('needle');
+    expect(hit.preview.startsWith('…')).toBe(true);
+  });
+});
+
+describe('replaceInFiles', () => {
+  beforeEach(() => {
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src', 'a.ts'), 'const Foo = foo;\r\nfoo();\r\n');
+    writeFileSync(join(root, 'src', 'b.md'), 'about foo\n');
+  });
+
+  it('replaces every match in each target and keeps line endings', async () => {
+    const r = await replaceInFiles(root, 'foo', {}, 'bar', false, [{ path: 'src/a.ts' }, { path: 'src/b.md' }]);
+    expect(r).toEqual({ replaced: 4, files: 2, skipped: [] });
+    expect(readFileSync(join(root, 'src', 'a.ts'), 'utf8')).toBe('const bar = bar;\r\nbar();\r\n');
+    expect(readFileSync(join(root, 'src', 'b.md'), 'utf8')).toBe('about bar\n');
+  });
+
+  it('replaces only the named hits, and none that moved since the search', async () => {
+    const r = await replaceInFiles(root, 'foo', {}, 'bar', false, [
+      { path: 'src/a.ts', hits: [{ line: 1, column: 13, length: 3 }, { line: 2, column: 5, length: 3 }] },
+    ]);
+    expect(r.replaced).toBe(1);
+    expect(readFileSync(join(root, 'src', 'a.ts'), 'utf8')).toBe('const Foo = bar;\r\nfoo();\r\n');
+  });
+
+  it('expands regex groups and preserves case', async () => {
+    await replaceInFiles(root, '(f)(oo)', { regex: true }, '$2$1-\\t', false, [{ path: 'src/b.md' }]);
+    expect(readFileSync(join(root, 'src', 'b.md'), 'utf8')).toBe('about oof-\t\n');
+    await replaceInFiles(root, 'foo', {}, 'bar', true, [{ path: 'src/a.ts' }]);
+    expect(readFileSync(join(root, 'src', 'a.ts'), 'utf8')).toBe('const Bar = bar;\r\nbar();\r\n');
+  });
+
+  it('treats the replacement literally without regex mode', async () => {
+    await replaceInFiles(root, 'foo', {}, '$1$&', false, [{ path: 'src/b.md' }]);
+    expect(readFileSync(join(root, 'src', 'b.md'), 'utf8')).toBe('about $1$&\n');
+  });
+
+  it('skips a path outside the folder or one that is gone, and touches nothing else', async () => {
+    const r = await replaceInFiles(root, 'foo', {}, 'bar', false, [{ path: '../x' }, { path: 'gone.txt' }]);
+    expect(r.replaced).toBe(0);
+    expect(r.skipped.map((s) => s.path)).toEqual(['../x', 'gone.txt']);
   });
 });
 

@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
-  ChatAgent, EditorEntry, EditorFile, EditorRoot, EditorSearchOptions, EditorSearchResult,
-  EditorWriteResult, Project,
+  ChatAgent, EditorEntry, EditorFile, EditorReplaceResult, EditorReplaceTarget, EditorRoot,
+  EditorSearchFile, EditorSearchOptions, EditorSearchResult, EditorWriteResult, Project,
 } from '@grid-agent/shared';
 import { CHANNELS, type DataOp } from './channels.js';
 
@@ -141,8 +141,29 @@ const api = {
       ipcRenderer.invoke(CHANNELS.editorList, rootId, dir),
     listAll: (rootId: string): Promise<string[]> =>
       ipcRenderer.invoke(CHANNELS.editorListAll, rootId),
-    search: (rootId: string, query: string, opts: EditorSearchOptions): Promise<EditorSearchResult> =>
-      ipcRenderer.invoke(CHANNELS.editorSearch, rootId, query, opts),
+    /**
+     * Resolves with every hit; `onProgress` gets the files with hits while the
+     * search is still running, in the order the final result lists them.
+     */
+    search: async (
+      rootId: string, query: string, opts: EditorSearchOptions,
+      onProgress?: (files: EditorSearchFile[]) => void,
+    ): Promise<EditorSearchResult> => {
+      if (!onProgress) return ipcRenderer.invoke(CHANNELS.editorSearch, rootId, query, opts);
+      const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const fn = (_e: unknown, t: string, files: EditorSearchFile[]) => { if (t === token) onProgress(files); };
+      ipcRenderer.on(CHANNELS.editorSearchProgress, fn);
+      try {
+        return await ipcRenderer.invoke(CHANNELS.editorSearch, rootId, query, opts, token);
+      } finally {
+        ipcRenderer.removeListener(CHANNELS.editorSearchProgress, fn);
+      }
+    },
+    replace: (
+      rootId: string, query: string, opts: EditorSearchOptions, replace: string, preserveCase: boolean,
+      targets: EditorReplaceTarget[],
+    ): Promise<EditorReplaceResult> =>
+      ipcRenderer.invoke(CHANNELS.editorReplace, rootId, query, opts, replace, preserveCase, targets),
     stat: (rootId: string, files: string[]): Promise<Record<string, number | null>> =>
       ipcRenderer.invoke(CHANNELS.editorStat, rootId, files),
     read: (rootId: string, file: string): Promise<EditorFile> =>

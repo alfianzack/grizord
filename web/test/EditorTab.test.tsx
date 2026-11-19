@@ -93,10 +93,11 @@ function fakeEditor() {
     remove: vi.fn(async () => {}),
     openInOS: vi.fn(async () => {}),
     stat: vi.fn(async (): Promise<Record<string, number | null>> => ({})),
-    search: vi.fn(async () => ({
-      files: [{ path: 'src/main.ts', hits: [{ line: 3, column: 5, length: 4, preview: 'let todo = 1;' }] }],
+    search: vi.fn(async (..._args: unknown[]) => ({
+      files: [{ path: 'src/main.ts', hits: [{ line: 3, column: 5, length: 4, preview: 'let todo = 1;', previewOffset: 4 }] }],
       truncated: false,
     })),
+    replace: vi.fn(async (..._args: unknown[]) => ({ replaced: 1, files: 1, skipped: [] as Array<{ path: string; reason: string }> })),
   };
 }
 
@@ -278,12 +279,78 @@ describe('EditorTab search in files', () => {
     await userEvent.type(screen.getByRole('textbox', { name: 'files to include' }), '*.ts');
     await userEvent.type(screen.getByRole('textbox', { name: 'search text' }), 'todo');
     await waitFor(() => expect(editor.search).toHaveBeenLastCalledWith(
-      'root-1', 'todo', expect.objectContaining({ include: '*.ts', matchCase: false }),
+      'root-1', 'todo', expect.objectContaining({ include: '*.ts', matchCase: false }), expect.any(Function),
     ));
     expect(await screen.findByText('1 result in 1 file')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /let todo = 1;/ }));
     await waitFor(() => expect(revealed).toEqual([[3, 5, 4]]));
     expect(editor.read).toHaveBeenCalledWith('root-1', 'src/main.ts');
+  });
+});
+
+describe('EditorTab search streaming and replace', () => {
+  it('shows files as they stream in, before the search finishes', async () => {
+    let finish: (r: unknown) => void = () => {};
+    editor.search.mockImplementationOnce((...args: unknown[]) => {
+      const onProgress = args[3] as (files: unknown[]) => void;
+      onProgress([{ path: 'src/early.ts', hits: [{ line: 1, column: 1, length: 4, preview: 'todo first', previewOffset: 0 }] }]);
+      return new Promise((res) => { finish = res as (r: unknown) => void; }) as never;
+    });
+    renderTab();
+    await userEvent.click(await screen.findByRole('tab', { name: 'Search' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'search text' }), 'todo');
+    expect(await screen.findByText('early.ts')).toBeInTheDocument();
+    expect(screen.getByText('Searching… 1 result in 1 file')).toBeInTheDocument();
+    finish({ files: [{ path: 'src/early.ts', hits: [{ line: 1, column: 1, length: 4, preview: 'todo first', previewOffset: 0 }] }], truncated: false });
+    expect(await screen.findByText('1 result in 1 file')).toBeInTheDocument();
+  });
+
+  it('previews the replacement and replaces all after confirming', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderTab();
+    await userEvent.click(await screen.findByRole('tab', { name: 'Search' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'search text' }), 'todo');
+    expect(await screen.findByText('1 result in 1 file')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'toggle replace' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'replace text' }), 'done');
+    expect(screen.getByText('done', { selector: 'ins' })).toBeInTheDocument();
+    expect(screen.getByText('todo', { selector: 'del' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'replace all' }));
+    expect(confirm).toHaveBeenCalledWith('Replace 1 occurrence across 1 file with "done"?');
+    await waitFor(() => expect(editor.replace).toHaveBeenCalledWith(
+      'root-1', 'todo', expect.objectContaining({ matchCase: false }), 'done', false, [{ path: 'src/main.ts' }],
+    ));
+    expect(await screen.findByText('Replaced 1 occurrence across 1 file.')).toBeInTheDocument();
+    // The results are searched again to show what is left.
+    await waitFor(() => expect(editor.search.mock.calls.length).toBeGreaterThanOrEqual(2));
+    confirm.mockRestore();
+  });
+
+  it('replaces one hit by its position, and leaves a file with unsaved edits alone', async () => {
+    renderTab();
+    await userEvent.click(await screen.findByRole('tab', { name: 'Search' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'search text' }), 'todo');
+    expect(await screen.findByText('1 result in 1 file')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'toggle replace' }));
+    await userEvent.click(screen.getByRole('button', { name: 'replace src/main.ts:3:5' }));
+    await waitFor(() => expect(editor.replace).toHaveBeenLastCalledWith(
+      'root-1', 'todo', expect.anything(), '', false,
+      [{ path: 'src/main.ts', hits: [{ line: 3, column: 5, length: 4 }] }],
+    ));
+
+    // The search runs again after a replace; actions wait for it.
+    expect(await screen.findByText('1 result in 1 file')).toBeInTheDocument();
+
+    // Now with main.ts open and edited: nothing goes to disk for it.
+    await userEvent.click(screen.getByRole('button', { name: /let todo = 1;/ }));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'code' })).toHaveValue('content of src/main.ts'));
+    await userEvent.type(screen.getByRole('textbox', { name: 'code' }), '!');
+    editor.replace.mockClear();
+    await userEvent.click(screen.getByRole('button', { name: 'replace all in src/main.ts' }));
+    await waitFor(() => expect(editor.replace).toHaveBeenCalledWith(
+      'root-1', 'todo', expect.anything(), '', false, [],
+    ));
+    expect(await screen.findByText(/Skipped src\/main.ts: it has unsaved changes/)).toBeInTheDocument();
   });
 });
 

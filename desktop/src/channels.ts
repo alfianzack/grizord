@@ -41,6 +41,9 @@ export const CHANNELS = {
   editorList: 'grid-agent:editor:list',
   editorListAll: 'grid-agent:editor:listAll',
   editorSearch: 'grid-agent:editor:search',
+  /** main → renderer: files with hits, while a search is still running. */
+  editorSearchProgress: 'grid-agent:editor:searchProgress',
+  editorReplace: 'grid-agent:editor:replace',
   editorStat: 'grid-agent:editor:stat',
   editorRead: 'grid-agent:editor:read',
   editorWrite: 'grid-agent:editor:write',

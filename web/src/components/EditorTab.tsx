@@ -1,7 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { EditorEntry, EditorRoot, EditorSearchOptions } from '@grid-agent/shared';
+import type {
+  EditorEntry, EditorReplaceTarget, EditorRoot, EditorSearchFile, EditorSearchOptions,
+} from '@grid-agent/shared';
 import type { GridAgentBridge } from '@/lib/bridge';
 import {
   emptyFiles, openFile, activateFile, closeFile, setDirty, markSaved,
@@ -65,6 +67,7 @@ export function EditorTab({
   const [quickOpen, setQuickOpen] = useState(false);
   const [sidePanel, setSidePanel] = useState<'files' | 'search'>('files');
   const [searchFocus, setSearchFocus] = useState(0);
+  const [replaceFocus, setReplaceFocus] = useState(0);
   const [conflict, setConflict] = useState<string | null>(null);
   const [unopenable, setUnopenable] = useState<{ path: string; message: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -83,13 +86,41 @@ export function EditorTab({
   const list = useCallback((dir: string) => editor.list(rootId, dir), [editor, rootId]);
   const listAll = useCallback(() => editor.listAll(rootId), [editor, rootId]);
   const search = useCallback(
-    (query: string, opts: EditorSearchOptions) => editor.search(rootId, query, opts),
+    (query: string, opts: EditorSearchOptions, onProgress: (files: EditorSearchFile[]) => void) =>
+      editor.search(rootId, query, opts, onProgress),
     [editor, rootId],
   );
+
+  /** Set by the auto-reload poll: checks the open files against disk right now. */
+  const checkNow = useRef<() => void>(() => {});
+
+  /**
+   * Replace writes to disk. A file open with unsaved edits is left alone — its
+   * edits would otherwise collide with the replace — and the rest reload at
+   * once, through the same path an agent's edit takes.
+   */
+  const replace = useCallback(async (
+    query: string, opts: EditorSearchOptions, text: string, preserveCase: boolean,
+    targets: EditorReplaceTarget[],
+  ) => {
+    const dirty = new Set(filesRef.current.files.filter((f) => f.dirty).map((f) => f.path));
+    const skipped = targets.filter((t) => dirty.has(t.path))
+      .map((t) => ({ path: t.path, reason: 'it has unsaved changes, save it first' }));
+    const r = await editor.replace(
+      rootId, query, opts, text, preserveCase, targets.filter((t) => !dirty.has(t.path)),
+    );
+    if (r.files > 0) checkNow.current();
+    return { ...r, skipped: [...skipped, ...r.skipped] };
+  }, [editor, rootId]);
 
   const showSearch = useCallback(() => {
     setSidePanel('search');
     setSearchFocus((n) => n + 1);
+  }, []);
+
+  const showReplace = useCallback(() => {
+    setSidePanel('search');
+    setReplaceFocus((n) => n + 1);
   }, []);
 
   /** Resolves true once the file is showing in Monaco. */
@@ -205,6 +236,7 @@ export function EditorTab({
         running = false;
       }
     }
+    checkNow.current = () => void check();
     const timer = setInterval(() => void check(), AUTO_RELOAD_MS);
     const onFocus = () => void check();
     window.addEventListener('focus', onFocus);
@@ -301,6 +333,7 @@ export function EditorTab({
       const key = e.key.toLowerCase();
       if (e.shiftKey) {
         if (key === 'f') { e.preventDefault(); showSearch(); }
+        if (key === 'h') { e.preventDefault(); showReplace(); }
         return;
       }
       if (key === 's') { e.preventDefault(); void save(); }
@@ -308,7 +341,7 @@ export function EditorTab({
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [save, showSearch]);
+  }, [save, showSearch, showReplace]);
 
   // ---- render ----------------------------------------------------------------
 
@@ -372,7 +405,13 @@ export function EditorTab({
 
         {/* Kept mounted while hidden, so a search's results survive a look at the tree. */}
         <div className={sidePanel === 'search' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-          <SearchPanel search={search} focusToken={searchFocus} onPick={(p, l, c, n) => void openAt(p, l, c, n)} />
+          <SearchPanel
+            search={search}
+            replace={replace}
+            focusToken={searchFocus}
+            replaceToken={replaceFocus}
+            onPick={(p, l, c, n) => void openAt(p, l, c, n)}
+          />
         </div>
 
         <div className={sidePanel === 'files' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
@@ -490,6 +529,7 @@ export function EditorTab({
               onSave={() => void save()}
               onQuickOpen={() => setQuickOpen(true)}
               onSearch={showSearch}
+              onReplace={showReplace}
             />
           </div>
           {unopenable && (

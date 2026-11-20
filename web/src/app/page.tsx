@@ -402,6 +402,19 @@ export default function HomePage() {
     setState((prev) => select(prev, { kind: 'home' }));
   }
 
+  /**
+   * A project's hover "+": starts a Claude chat there at once, no task asked.
+   * Claude, or else the first installed agent. With none installed the
+   * project's new-chat screen shows instead, and a start error lands there too.
+   */
+  function newChatIn(projectId: string) {
+    clearStartError(projectId);
+    setState((p) => showNewChat(select(p, { kind: 'project', projectId }), projectId));
+    const installed = agents.filter((a) => a.installed);
+    const agent = installed.find((a) => a.id === 'claude') ?? installed[0];
+    if (agent) void startChat(projectId, projectId, agent.id, '');
+  }
+
   // The browser build has only the SDK agents to show.
   const selection: Selection = desktop ? state.selection : { kind: 'agents' };
   const shownState = selection === state.selection ? state : { ...state, selection };
@@ -431,11 +444,12 @@ export default function HomePage() {
         onToggle={(id) => setState((p) => toggleExpanded(p, id))}
         onOpenFolder={() => void openFolder()}
         onNewChat={newChatAtHome}
-        onNewChatIn={(id) => {
-          clearStartError(id);
-          setState((p) => showNewChat(select(p, { kind: 'project', projectId: id }), id));
-        }}
-        onSidebarTab={(tab) => setState((p) => setSidebarTab(p, tab))}
+        onNewChatIn={newChatIn}
+        // Servers opens the remote panes straight away, as clicking Connections does.
+        onSidebarTab={(tab) => setState((p) => {
+          const switched = setSidebarTab(p, tab);
+          return tab === 'servers' ? select(switched, { kind: 'connections' }) : switched;
+        })}
         onActivateChat={(projectId, chatId) => setState((p) => activateChat(
           select(p, { kind: 'project', projectId }), projectId, chatId,
         ))}

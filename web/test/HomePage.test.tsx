@@ -298,11 +298,34 @@ describe('HomePage', () => {
     await waitFor(() => expect(shown(screen.getAllByRole('combobox', { name: 'folder', hidden: true }))[0]).toHaveValue('p1'));
     await userEvent.click(sidebar().getByRole('tab', { name: 'Servers' }));
     expect(sidebar().getByRole('tab', { name: 'Servers' })).toHaveAttribute('aria-selected', 'true');
+    // Servers showed the remote panes; + New chat goes back to Home, the tab stays.
+    await userEvent.click(sidebar().getByRole('button', { name: 'New chat' }));
 
     await sendTask();
 
     await waitFor(() => expect(sidebar().getByRole('tab', { name: 'Chats' })).toHaveAttribute('aria-selected', 'true'));
     expect(sidebar().getByRole('button', { name: TASK })).toBeInTheDocument();
+  });
+
+  it("a project's + starts a Claude chat at once, with no prompt box", async () => {
+    mainProjects = [alpha];
+    render(<HomePage />);
+    await waitFor(() => expect(bridge.projects.agents).toHaveBeenCalled());
+    await waitFor(() => expect(shown(screen.getAllByRole('combobox', { name: 'agent', hidden: true }))[0]).toHaveValue('claude'));
+    await userEvent.click(await sidebar().findByRole('button', { name: 'new chat in alpha' }));
+
+    await waitFor(() => expect(visiblePaneIds()).toEqual(['chat:1']));
+    expect(bridge.projects.startChat).toHaveBeenCalledWith('p1', 'claude');
+    expect(sidebar().getByRole('button', { name: 'Claude · Chat 1' })).toBeInTheDocument();
+    expect(bridge.projects.deliverFirstMessage).not.toHaveBeenCalled();
+  });
+
+  it("the Servers tab shows the remote panes, as Connections does", async () => {
+    mainProjects = [alpha];
+    render(<HomePage />);
+    await userEvent.click(await sidebar().findByRole('tab', { name: 'Servers' }));
+    await waitFor(() => expect(screen.getByRole('navigation', { name: 'breadcrumb' })).toHaveTextContent('Servers'));
+    expect(sidebar().getByRole('button', { name: /show open connections/ })).toHaveAttribute('aria-current', 'page');
   });
 
   it('a rejected delivery shows the banner too, and closing the chat drops it', async () => {

@@ -20,7 +20,7 @@ export interface SidebarProps {
   onOpenFolder(): void;
   /** Global "+ New chat": goes to Home. */
   onNewChat(): void;
-  /** Hover "+" on a project group. */
+  /** Hover "+" on a project group: starts a chat there at once. */
   onNewChatIn(projectId: string): void;
   onActivateChat(projectId: string, chatId: string): void;
   onRenameChat(chatId: string, title: string): void;

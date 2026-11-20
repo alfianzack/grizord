@@ -97,7 +97,7 @@ describe('createProjectTerminal', () => {
 describe('deliverFirstMessage', () => {
   it('pastes the task once claude is ready', async () => {
     await expect(deliverFirstMessage(deps(), 'chat:1', 'claude', 'fix it')).resolves.toBe('delivered');
-    expect(calls).toEqual([['wait', 'chat:1', '\\?forshortcuts', '20000'], ['paste', 'chat:1', 'fix it']]);
+    expect(calls).toEqual([['wait', 'chat:1', '─{10,}❯|\\?forshortcuts', '20000'], ['paste', 'chat:1', 'fix it']]);
   });
 
   it('pastes nothing and reports timed-out when claude never becomes ready', async () => {

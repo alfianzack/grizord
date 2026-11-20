@@ -42,4 +42,16 @@ describe('chat agents', () => {
     expect(chatAgentReadyMarker('claude')!.test('?forshortcuts')).toBe(true);
     expect(chatAgentReadyMarker('nope')).toBeNull();
   });
+
+  it('claude ready marker matches the input box rule followed by the prompt', () => {
+    const marker = chatAgentReadyMarker('claude')!;
+    expect(marker.test('◐medium·/effort' + '─'.repeat(100) + '❯Try"edit<filepath>to…"' + '─'.repeat(100) + '⏵⏵automodeon(shift+tabtocycle)')).toBe(true);
+    expect(marker.test('?forshortcuts')).toBe(true);
+  });
+
+  it('claude ready marker does not match the folder trust dialog or a shell prompt', () => {
+    const marker = chatAgentReadyMarker('claude')!;
+    expect(marker.test("Quicksafetycheck:Isthisaprojectyoucreatedoroneyoutrust?ClaudeCode'llbeabletoread,edit,andexecutefileshere.Securityguide❯No,exitYes,ItrustthisfolderEntertoconfirm·Esctocancel")).toBe(false);
+    expect(marker.test('PSC:\\proj>claude')).toBe(false);
+  });
 });

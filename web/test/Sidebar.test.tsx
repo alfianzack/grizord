@@ -29,7 +29,8 @@ function stateWithChats(): WorkspaceState {
 
 function setup(over: Partial<React.ComponentProps<typeof Sidebar>> = {}) {
   const handlers = {
-    onSelect: vi.fn(), onToggle: vi.fn(), onOpenFolder: vi.fn(), onNewChat: vi.fn(),
+    onSelect: vi.fn(), onToggle: vi.fn(), onOpenFolder: vi.fn(), onNewChat: vi.fn(), onNewChatIn: vi.fn(),
+    onSidebarTab: vi.fn(),
     onActivateChat: vi.fn(), onRenameChat: vi.fn(), onCloseChat: vi.fn(), onRemoveProject: vi.fn(),
   };
   render(
@@ -39,7 +40,6 @@ function setup(over: Partial<React.ComponentProps<typeof Sidebar>> = {}) {
       desktop
       connections={<div>connections-slot</div>}
       liveChatIds={new Set(['c1'])}
-      footer={<div>footer-slot</div>}
       {...handlers}
       {...over}
     />,
@@ -54,9 +54,6 @@ describe('Sidebar', () => {
     expect(screen.getByText('beta')).toBeInTheDocument();
     expect(screen.getByText('Fix bug')).toBeInTheDocument();
     expect(screen.getByText('Write docs')).toBeInTheDocument();
-    // Collapsed project hides its list; expanded one ends with + New chat.
-    fireEvent.click(screen.getByRole('button', { name: /new chat/i }));
-    expect(h.onNewChat).toHaveBeenCalledWith('p1');
     fireEvent.click(screen.getByText('Fix bug'));
     expect(h.onActivateChat).toHaveBeenCalledWith('p1', 'c1');
     fireEvent.click(screen.getByRole('button', { name: 'expand beta' }));
@@ -65,9 +62,57 @@ describe('Sidebar', () => {
     expect(h.onOpenFolder).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'close Fix bug' }));
     expect(h.onCloseChat).toHaveBeenCalledWith('c1');
+    expect(screen.queryByText('connections-slot')).toBeNull();
+  });
+
+  it('+ New chat calls onNewChat', () => {
+    const h = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(h.onNewChat).toHaveBeenCalled();
+  });
+
+  it('groups chats under their project names', () => {
+    setup();
+    const group = screen.getByText('alpha').closest('li')!;
+    expect(within(group).getByText('Fix bug')).toBeInTheDocument();
+    expect(within(group).getByText('Write docs')).toBeInTheDocument();
+    expect(within(screen.getByText('beta').closest('li')!).queryByText('Fix bug')).toBeNull();
+  });
+
+  it('search filters chats by title, case-insensitive, and hides groups with no match', () => {
+    setup();
+    fireEvent.change(screen.getByRole('textbox', { name: 'search chats' }), { target: { value: 'FIX' } });
+    expect(screen.getByText('Fix bug')).toBeInTheDocument();
+    expect(screen.queryByText('Write docs')).toBeNull();
+    expect(screen.queryByText('beta')).toBeNull();
+    expect(screen.getByText('alpha')).toBeInTheDocument();
+  });
+
+  it('hover + on a group starts a chat in that project', () => {
+    const h = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'new chat in alpha' }));
+    expect(h.onNewChatIn).toHaveBeenCalledWith('p1');
+  });
+
+  it('Servers tab shows the connections slot and hides chats', () => {
+    setup({ state: { ...stateWithChats(), sidebarTab: 'servers' } });
     expect(screen.getByText('connections-slot')).toBeInTheDocument();
-    expect(screen.getByText('footer-slot')).toBeInTheDocument();
-    expect(screen.queryByText('beta')?.closest('li')?.textContent).not.toMatch(/new chat/i);
+    expect(screen.queryByText('Fix bug')).toBeNull();
+    expect(screen.queryByText('alpha')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Servers' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('switching tab calls onSidebarTab', () => {
+    const h = setup();
+    expect(screen.getByRole('tab', { name: 'Chats' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Servers' }));
+    expect(h.onSidebarTab).toHaveBeenCalledWith('servers');
+  });
+
+  it('has no account row or settings at the bottom', () => {
+    setup();
+    expect(screen.queryByText('footer-slot')).toBeNull();
+    expect(screen.queryByRole('button', { name: /settings/i })).toBeNull();
   });
 
   it('marks the selected chat', () => {
@@ -97,7 +142,7 @@ describe('Sidebar', () => {
     fireEvent.change(input, { target: { value: 'Renamed' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(h.onRenameChat).toHaveBeenCalledWith('c1', 'Renamed');
-    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /rename/i })).toBeNull();
 
     h.onRenameChat.mockClear();
     fireEvent.doubleClick(screen.getByText('Write docs'));
@@ -105,17 +150,17 @@ describe('Sidebar', () => {
     fireEvent.change(input, { target: { value: 'Nope' } });
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(h.onRenameChat).not.toHaveBeenCalled();
-    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /rename/i })).toBeNull();
     expect(screen.getByText('Write docs')).toBeInTheDocument();
   });
 
   it('blur commits a changed name but not an unchanged one', () => {
     const h = setup();
     fireEvent.doubleClick(screen.getByText('Fix bug'));
-    fireEvent.blur(screen.getByRole('textbox'));
+    fireEvent.blur(screen.getByRole('textbox', { name: /rename/i }));
     expect(h.onRenameChat).not.toHaveBeenCalled();
     fireEvent.doubleClick(screen.getByText('Fix bug'));
-    const input = screen.getByRole('textbox');
+    const input = screen.getByRole('textbox', { name: /rename/i });
     fireEvent.change(input, { target: { value: 'Changed' } });
     fireEvent.blur(input);
     expect(h.onRenameChat).toHaveBeenCalledWith('c1', 'Changed');
@@ -134,22 +179,19 @@ describe('Sidebar', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('selects Home, a project and Agents', () => {
+  it('selects a project by its group heading', () => {
     const h = setup();
-    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
-    expect(h.onSelect).toHaveBeenCalledWith({ kind: 'home' });
     fireEvent.click(screen.getByText('beta'));
     expect(h.onSelect).toHaveBeenCalledWith({ kind: 'project', projectId: 'p2' });
-    fireEvent.click(screen.getByRole('button', { name: 'Agents (SDK)' }));
-    expect(h.onSelect).toHaveBeenCalledWith({ kind: 'agents' });
   });
 
   it('browser build shows only Agents', () => {
-    setup({ desktop: false });
-    expect(screen.getByRole('button', { name: 'Agents (SDK)' })).toBeInTheDocument();
-    expect(screen.getByText('footer-slot')).toBeInTheDocument();
+    const h = setup({ desktop: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Agents (SDK)' }));
+    expect(h.onSelect).toHaveBeenCalledWith({ kind: 'agents' });
     expect(screen.queryByText('alpha')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Home' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
+    expect(screen.queryByRole('tab')).toBeNull();
     expect(screen.queryByText('connections-slot')).toBeNull();
     expect(screen.queryByRole('button', { name: /open folder/i })).toBeNull();
   });

@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Project } from '@grid-agent/shared';
-import type { Chat, Selection, WorkspaceState } from '@/lib/workspace';
+import { sidebarTabOf, type Chat, type Selection, type SidebarTab, type WorkspaceState } from '@/lib/workspace';
 import { Logo } from './Logo';
+import { Segmented } from './Segmented';
 
 export interface SidebarProps {
   state: WorkspaceState;
@@ -17,18 +18,19 @@ export interface SidebarProps {
   onSelect(sel: Selection): void;
   onToggle(projectId: string): void;
   onOpenFolder(): void;
-  onNewChat(projectId: string): void;
+  /** Global "+ New chat": goes to Home. */
+  onNewChat(): void;
+  /** Hover "+" on a project group. */
+  onNewChatIn(projectId: string): void;
   onActivateChat(projectId: string, chatId: string): void;
   onRenameChat(chatId: string, title: string): void;
   onCloseChat(chatId: string): void;
   onRemoveProject(projectId: string): void;
-  /** Theme and scheme pickers. */
-  footer: ReactNode;
+  onSidebarTab(tab: SidebarTab): void;
 }
 
-const row = 'flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-[var(--color-panel)]';
+const row = 'flex items-center gap-1 rounded-md px-2 py-1 text-sm hover:bg-[var(--color-panel)]';
 const selectedRow = 'bg-[var(--color-panel)] text-[var(--color-accent)]';
-const sectionTitle = 'text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]';
 
 /** Right-click menu for a project: dismissed by any click or Escape. */
 function ProjectMenu({ at, onRemove, onDone }: {
@@ -87,7 +89,7 @@ function ChatRow({ chat, live, selected, onActivate, onRename, onClose }: {
   };
 
   return (
-    <li className={`group ${row} pl-6 ${selected ? selectedRow : ''}`}>
+    <li className={`group ${row} pl-5 ${selected ? selectedRow : ''}`}>
       <span
         data-testid={`dot-${chat.id}`}
         data-live={live}
@@ -131,120 +133,137 @@ function ChatRow({ chat, live, selected, onActivate, onRename, onClose }: {
 
 export function Sidebar(p: SidebarProps) {
   const [menu, setMenu] = useState<{ projectId: string; x: number; y: number } | null>(null);
+  const [query, setQuery] = useState('');
   const sel = p.state.selection;
+  const tab = sidebarTabOf(p.state);
+  const q = query.trim().toLowerCase();
+
+  const agentsRow = (
+    <button
+      type="button"
+      aria-current={sel.kind === 'agents' ? 'page' : undefined}
+      onClick={() => p.onSelect({ kind: 'agents' })}
+      className={`${row} w-full text-left ${sel.kind === 'agents' ? selectedRow : ''}`}
+    >
+      Agents (SDK)
+    </button>
+  );
 
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col gap-2 border-r border-[var(--color-border)] bg-[var(--color-bg)] p-2">
+    <aside className="flex h-full w-64 shrink-0 flex-col gap-2 border-r border-[var(--color-border)] bg-[var(--color-sidebar)] p-2">
       <div className="flex items-center gap-2 px-2 pb-1 pt-1">
         <Logo size={18} />
         <span className="text-sm font-semibold tracking-tight">Grid Agent</span>
       </div>
-      {/*
-        Home and Projects take the free space and scroll on their own, so a
-        long project list never pushes Connections, Agents and the pickers
-        off the bottom of the window.
-      */}
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
-      {p.desktop && (
+
+      {!p.desktop ? (
+        agentsRow
+      ) : (
         <>
-          <button
-            type="button"
-            aria-current={sel.kind === 'home' ? 'page' : undefined}
-            onClick={() => p.onSelect({ kind: 'home' })}
-            className={`${row} w-full text-left ${sel.kind === 'home' ? selectedRow : ''}`}
-          >
-            Home
+          <button type="button" onClick={p.onNewChat} className={`${row} w-full text-left font-medium`}>
+            <span
+              aria-hidden
+              className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--color-accent)] text-sm leading-none text-white"
+            >
+              +
+            </span>
+            New chat
           </button>
 
-          <section>
-            <div className="flex items-center justify-between px-2 py-1">
-              <h2 className={sectionTitle}>Projects</h2>
-              <button
-                type="button"
-                onClick={p.onOpenFolder}
-                className="rounded px-1.5 text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]"
-              >
-                + Open folder
-              </button>
-            </div>
-            <ul>
-              {p.projects.map((proj) => {
-                const open = p.state.expanded.includes(proj.id);
-                const ui = p.state.projects[proj.id];
-                const projectSelected = sel.kind === 'project' && sel.projectId === proj.id;
-                return (
-                  <li key={proj.id}>
-                    <div
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        setMenu({ projectId: proj.id, x: e.clientX, y: e.clientY });
-                      }}
-                      className={`${row} ${projectSelected && ui?.view !== 'chat' ? selectedRow : ''}`}
-                    >
-                      <button
-                        type="button"
-                        aria-label={`${open ? 'collapse' : 'expand'} ${proj.name}`}
-                        onClick={() => p.onToggle(proj.id)}
-                        className="w-4 text-xs text-[var(--color-muted)]"
-                      >
-                        {open ? '▾' : '▸'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => p.onSelect({ kind: 'project', projectId: proj.id })}
-                        title={proj.path}
-                        className="min-w-0 flex-1 truncate text-left font-medium"
-                      >
-                        {proj.name}
-                      </button>
-                      {!proj.exists && <span className="text-xs text-[var(--color-muted)]">(missing)</span>}
-                    </div>
-                    {open && (
-                      <ul>
-                        {(ui?.chats ?? []).map((chat) => (
-                          <ChatRow
-                            key={chat.id}
-                            chat={chat}
-                            live={p.liveChatIds.has(chat.id)}
-                            selected={projectSelected && ui?.view === 'chat' && ui.activeChatId === chat.id}
-                            onActivate={() => p.onActivateChat(proj.id, chat.id)}
-                            onRename={(title) => p.onRenameChat(chat.id, title)}
-                            onClose={() => p.onCloseChat(chat.id)}
-                          />
-                        ))}
-                        <li>
+          <Segmented<SidebarTab>
+            label="Sidebar"
+            options={[{ id: 'chats', label: 'Chats' }, { id: 'servers', label: 'Servers' }]}
+            value={tab}
+            onChange={p.onSidebarTab}
+          />
+
+          {tab === 'servers' ? (
+            <div className="min-h-0 flex-1 overflow-y-auto">{p.connections}</div>
+          ) : (
+            <>
+              <input
+                type="text"
+                aria-label="search chats"
+                placeholder="Search chats"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs placeholder:text-[var(--color-muted)]"
+              />
+              <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+                <ul>
+                  {p.projects.map((proj) => {
+                    const ui = p.state.projects[proj.id];
+                    const chats = (ui?.chats ?? []).filter((c) => !q || c.title.toLowerCase().includes(q));
+                    if (q && chats.length === 0) return null;
+                    // A search reveals its matches even inside collapsed groups.
+                    const open = q ? true : p.state.expanded.includes(proj.id);
+                    const projectSelected = sel.kind === 'project' && sel.projectId === proj.id;
+                    return (
+                      <li key={proj.id} className="mt-1">
+                        <div
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            setMenu({ projectId: proj.id, x: e.clientX, y: e.clientY });
+                          }}
+                          className={`group flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-[var(--color-muted)] hover:bg-[var(--color-panel)] ${projectSelected && ui?.view !== 'chat' ? 'bg-[var(--color-panel)]' : ''}`}
+                        >
                           <button
                             type="button"
-                            onClick={() => p.onNewChat(proj.id)}
-                            className={`${row} w-full pl-6 text-left text-[var(--color-muted)] hover:text-[var(--color-text)]`}
+                            aria-label={`${open ? 'collapse' : 'expand'} ${proj.name}`}
+                            onClick={() => p.onToggle(proj.id)}
+                            className="w-4"
                           >
-                            + New chat
+                            {open ? '▾' : '▸'}
                           </button>
-                        </li>
-                      </ul>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
+                          <button
+                            type="button"
+                            onClick={() => p.onSelect({ kind: 'project', projectId: proj.id })}
+                            title={proj.path}
+                            className="min-w-0 flex-1 truncate text-left font-medium"
+                          >
+                            {proj.name}
+                          </button>
+                          {!proj.exists && <span>(missing)</span>}
+                          <button
+                            type="button"
+                            aria-label={`new chat in ${proj.name}`}
+                            onClick={() => p.onNewChatIn(proj.id)}
+                            className="rounded px-1 text-sm opacity-0 hover:text-[var(--color-text)] focus:opacity-100 group-hover:opacity-100"
+                          >
+                            +
+                          </button>
+                        </div>
+                        {open && (
+                          <ul>
+                            {chats.map((chat) => (
+                              <ChatRow
+                                key={chat.id}
+                                chat={chat}
+                                live={p.liveChatIds.has(chat.id)}
+                                selected={projectSelected && ui?.view === 'chat' && ui.activeChatId === chat.id}
+                                onActivate={() => p.onActivateChat(proj.id, chat.id)}
+                                onRename={(title) => p.onRenameChat(chat.id, title)}
+                                onClose={() => p.onCloseChat(chat.id)}
+                              />
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                <button
+                  type="button"
+                  onClick={p.onOpenFolder}
+                  className={`${row} w-full text-left text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]`}
+                >
+                  + Open folder
+                </button>
+              </div>
+            </>
+          )}
         </>
       )}
-      </div>
-
-      {/* Capped so a long list of saved servers scrolls instead of crowding out Projects. */}
-      {p.desktop && <div className="max-h-[40vh] shrink-0 overflow-y-auto">{p.connections}</div>}
-
-      <button
-        type="button"
-        aria-current={sel.kind === 'agents' ? 'page' : undefined}
-        onClick={() => p.onSelect({ kind: 'agents' })}
-        className={`${row} w-full text-left ${sel.kind === 'agents' ? selectedRow : ''}`}
-      >
-        Agents (SDK)
-      </button>
-
-      <div className="shrink-0 border-t border-[var(--color-border)] pt-2">{p.footer}</div>
 
       {menu && (
         <ProjectMenu

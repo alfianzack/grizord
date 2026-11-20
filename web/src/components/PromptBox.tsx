@@ -42,7 +42,9 @@ export function PromptBox({
     wasBusy.current = busy;
   }, [busy, error]);
 
-  const canSend = !busy && !!project && !!agent?.installed && text.trim() !== '';
+  // Blank text is allowed: it starts the chat with nothing to deliver, as
+  // starting one did before there was a prompt box.
+  const canSend = !busy && !!project && !!agent?.installed;
   const send = () => {
     if (canSend && project) onSend(project.id, agentId, text);
   };

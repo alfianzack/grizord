@@ -11,7 +11,7 @@ import { useConnections } from '@/lib/useConnections';
 import { ConnectionsList } from '@/components/ConnectionsList';
 import { ConnectionsPanes } from '@/components/ConnectionsPanes';
 import { Sidebar } from '@/components/Sidebar';
-import { ProjectView } from '@/components/ProjectView';
+import { ProjectView, type Undelivered } from '@/components/ProjectView';
 import { PromptBox } from '@/components/PromptBox';
 import { Segmented } from '@/components/Segmented';
 import { SettingsMenu } from '@/components/SettingsMenu';
@@ -33,6 +33,9 @@ const EMPTY_PROJECT: ProjectUi = { chats: [], terminalIds: [], view: 'chat', act
 
 /** Where Home's prompt box keeps its busy flag and start error; projects use their id. */
 const HOME_KEY = 'home';
+
+/** The banner's note when Send now found the CLI not ready, or could not reach it. */
+const NOT_READY_NOTE = "Claude doesn't look ready yet. Wait for its prompt, or use Copy.";
 
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -90,7 +93,9 @@ export default function HomePage() {
   const [homeProjectId, setHomeProjectId] = useState<string | null>(null);
   const [homeView, setHomeView] = useState<'chat' | 'terminal'>('chat');
   /** First messages main could not hand to their chat's CLI, by chat id. */
-  const [undelivered, setUndelivered] = useState<Record<string, string>>({});
+  const [undelivered, setUndelivered] = useState<Record<string, Undelivered>>({});
+  /** Chats whose Send now is in flight. A ref, so a double click sees the first. */
+  const sendingIds = useRef(new Set<string>());
 
   // Read once, after mount: getBridge() wraps the editor methods afresh on
   // every call, and each Editor reloads whenever the object it was given
@@ -249,15 +254,19 @@ export default function HomePage() {
       const agentLabel = agents.find((a) => a.id === agentId)?.label ?? agentId;
       setCwdById((m) => ({ ...m, [chatId]: cwd }));
       setState((prev) => {
+        // Blank text gets the default "<label> · Chat N" title.
         const added = addChat(prev, projectId, {
           id: chatId, agentId, agentLabel, title: titleFromMessage(text) ?? undefined,
         });
-        // Unfolded, so the new chat's row is on show in the sidebar.
-        return added.expanded.includes(projectId) ? added : toggleExpanded(added, projectId);
+        // On the Chats tab and unfolded, so the new chat's row is on show in the sidebar.
+        const listed = setSidebarTab(added, 'chats');
+        return listed.expanded.includes(projectId) ? listed : toggleExpanded(listed, projectId);
       });
+      // A blank task starts the chat as before, with nothing to hand over.
+      if (text.trim() === '') return;
       // Not awaited: the chat shows at once, and the CLI takes a while to be ready.
       const keep = () => {
-        if (!closedChatIds.current.has(chatId)) setUndelivered((m) => ({ ...m, [chatId]: text }));
+        if (!closedChatIds.current.has(chatId)) setUndelivered((m) => ({ ...m, [chatId]: { text } }));
       };
       void api.deliverFirstMessage(chatId, agentId, text)
         .then((outcome) => { if (outcome !== 'delivered') keep(); }, keep);
@@ -273,14 +282,28 @@ export default function HomePage() {
     }
   }
 
-  /** The banner's Send now: the user asked for the task to be pasted into the CLI. */
+  /**
+   * The banner's Send now: the user asked for the task to be pasted into the
+   * CLI. Main pastes only if the CLI's input box is on screen; otherwise the
+   * task stays in the banner, with a note, until it goes or is copied.
+   */
   const sendNow = useCallback((chatId: string) => {
     const api = getBridge()?.projects;
-    const text = undelivered[chatId];
-    if (!api || text === undefined) return;
-    setError(null);
-    void api.pasteIntoChat(chatId, text)
-      .then(() => dropUndelivered([chatId]), (e: unknown) => setError(messageOf(e)));
+    const pending = undelivered[chatId];
+    const agentId = Object.values(stateRef.current.projects)
+      .flatMap((p) => p.chats)
+      .find((c) => c.id === chatId)?.agentId;
+    if (!api || !pending || !agentId || sendingIds.current.has(chatId)) return;
+    sendingIds.current.add(chatId);
+    // Each update leaves alone a banner that has gone meanwhile (chat closed, dismissed).
+    const patch = (change: Partial<Undelivered>) => setUndelivered((m) => (
+      m[chatId] ? { ...m, [chatId]: { ...m[chatId], ...change } } : m
+    ));
+    const notReady = () => patch({ sending: false, note: NOT_READY_NOTE });
+    patch({ sending: true });
+    void api.pasteIntoChat(chatId, agentId, pending.text)
+      .then((result) => { if (result === 'pasted') dropUndelivered([chatId]); else notReady(); }, notReady)
+      .finally(() => { sendingIds.current.delete(chatId); });
   }, [undelivered, dropUndelivered]);
 
   const openProjectTerminal = useCallback(async (projectId: string) => {

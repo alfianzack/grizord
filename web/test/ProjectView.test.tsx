@@ -13,7 +13,7 @@ vi.mock('@/components/EditorTab', () => ({
   EditorTab: ({ rootId }: { rootId: string }) => <div data-testid="editor">{rootId}</div>,
 }));
 
-import { ProjectView } from '@/components/ProjectView';
+import { ProjectView, type Undelivered } from '@/components/ProjectView';
 
 const project: Project = { id: 'p1', name: 'grid-agent', path: 'C:/code/grid-agent', exists: true };
 const agents = [{ id: 'claude', label: 'Claude', installed: true }];
@@ -23,7 +23,7 @@ function ui(over: Partial<ProjectUi> = {}): ProjectUi {
   return { chats: [], terminalIds: [], view: 'chat', activeChatId: null, ...over };
 }
 
-function setup(u: ProjectUi, onView = vi.fn(), over: { project?: Project; undelivered?: Record<string, string> } = {}) {
+function setup(u: ProjectUi, onView = vi.fn(), over: { project?: Project; undelivered?: Record<string, Undelivered> } = {}) {
   const shown = over.project ?? project;
   const props = {
     project: shown, projects: [shown], ui: u, hidden: false, editor, desktop: true, onView,
@@ -65,7 +65,7 @@ describe('ProjectView', () => {
   });
 
   it('shows the delivery banner over the active chat when its task was not delivered', async () => {
-    const { props } = setup(ui({ chats, activeChatId: 'c1' }), vi.fn(), { undelivered: { c1: 'fix the resize bug' } });
+    const { props } = setup(ui({ chats, activeChatId: 'c1' }), vi.fn(), { undelivered: { c1: { text: 'fix the resize bug' } } });
     const banner = screen.getByText("Couldn't hand your task to Claude.");
     expect(banner.closest('[hidden]')).toBeNull();
     expect(screen.getByText('fix the resize bug')).toBeTruthy();
@@ -76,8 +76,30 @@ describe('ProjectView', () => {
   });
 
   it('shows no banner for a chat whose task was delivered', () => {
-    setup(ui({ chats, activeChatId: 'c2' }), vi.fn(), { undelivered: { c1: 'fix the resize bug' } });
+    setup(ui({ chats, activeChatId: 'c2' }), vi.fn(), { undelivered: { c1: { text: 'fix the resize bug' } } });
     expect(screen.queryByRole('button', { name: 'Send now' })).toBeNull();
+  });
+
+  it("passes the banner's note and in-flight state through", () => {
+    setup(ui({ chats, activeChatId: 'c1' }), vi.fn(), {
+      undelivered: { c1: { text: 'fix the resize bug', note: 'not ready', sending: true } },
+    });
+    expect(screen.getByText('not ready')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send now' })).toBeDisabled();
+  });
+
+  it('the banner and the tile share the chat height, so the tile shrinks rather than running off-screen', () => {
+    setup(ui({ chats, activeChatId: 'c1' }), vi.fn(), { undelivered: { c1: { text: 'fix the resize bug' } } });
+    const pane = screen.getAllByTestId('terminal-pane').find((p) => p.textContent === 'c1')!;
+    const banner = screen.getByText("Couldn't hand your task to Claude.");
+    const column = pane.parentElement!.closest<HTMLElement>('[style*="100vh"]')!;
+    expect(column).toBeTruthy();
+    // The column holds both; the tile itself is not given the full height again.
+    expect(column.contains(banner)).toBe(true);
+    expect(column.className).toMatch(/\bflex-col\b/);
+    expect(pane.closest('section')!.style.height).not.toMatch(/100vh/);
+    // The view is still toggled with `hidden`, never by unmounting.
+    expect(column.closest('[hidden]')).toBeNull();
   });
 
   it('switching views keeps chat panes mounted', () => {

@@ -106,7 +106,8 @@ export interface GridAgentBridge {
     agents(): Promise<ChatAgent[]>;
     startChat(projectId: string, agentId: string): Promise<{ chatId: string; cwd: string }>;
     deliverFirstMessage(chatId: string, agentId: string, text: string): Promise<'delivered' | 'timed-out'>;
-    pasteIntoChat(chatId: string, text: string): Promise<void>;
+    /** Pastes only if the CLI's input box is on screen now; 'not-ready' means nothing was written. */
+    pasteIntoChat(chatId: string, agentId: string, text: string): Promise<'pasted' | 'not-ready'>;
     createTerminal(projectId: string): Promise<{ terminalId: string; cwd: string }>;
   };
 }

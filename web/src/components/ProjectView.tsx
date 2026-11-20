@@ -18,10 +18,20 @@ type Editor = NonNullable<GridAgentBridge['editor']>;
  * A chat runs to the bottom of the window: the main column's vertical padding
  * (1.25rem top and bottom) plus this view's 38px top bar and its 0.75rem
  * margin, with a little to spare.
- * Measured with CSS, not flex, because every view here is toggled with the
- * `hidden` attribute and a `display` class on it would fight that.
+ * Measured with CSS on a column inside the chat's wrapper, not on the wrapper
+ * itself: every view here is toggled with the `hidden` attribute, and a
+ * `display` class on that element would fight it.
  */
 const CHAT_HEIGHT = 'calc(100vh - 6rem)';
+
+/** A chat's first message main could not hand over, and the banner's state for it. */
+export interface Undelivered {
+  text: string;
+  /** Why the last Send now did not go through. */
+  note?: string;
+  /** A Send now is in flight. */
+  sending?: boolean;
+}
 
 /**
  * One project's main area: a top bar (breadcrumb, Chat / Editor / Terminal,
@@ -53,7 +63,7 @@ export function ProjectView({
   /** The ⚙ menu, shown at the top bar's right. */
   settings: ReactNode;
   /** First messages main could not hand over, by chat id. */
-  undelivered: Record<string, string>;
+  undelivered: Record<string, Undelivered>;
   onView: (view: View) => void;
   onSend: (projectId: string, agentId: string, text: string) => void;
   onSendNow: (chatId: string) => void;
@@ -107,22 +117,39 @@ export function ProjectView({
             onSend={onSend}
           />
         )}
-        {ui.chats.map((chat) => (
-          <div key={chat.id} hidden={chat.id !== ui.activeChatId}>
-            {undelivered[chat.id] !== undefined && (
-              <DeliveryBanner
-                text={undelivered[chat.id]}
-                onSendNow={() => onSendNow(chat.id)}
-                onDismiss={() => onDismissUndelivered(chat.id)}
-              />
-            )}
-            <TerminalGrid
-              items={[{ id: chat.id, title: chat.title, subtitle: project.path }]}
-              onClose={onCloseShell}
-              tileHeight={CHAT_HEIGHT}
-            />
-          </div>
-        ))}
+        {ui.chats.map((chat) => {
+          const pending = undelivered[chat.id];
+          return (
+            <div key={chat.id} hidden={chat.id !== ui.activeChatId}>
+              {/*
+                The banner and the tile share the chat's height: the tile takes
+                what the banner leaves, so the CLI's input box at its bottom
+                stays on screen instead of being pushed below the window. The
+                grid fills its slot (`h-full`) and the tile fills the grid.
+              */}
+              <div className="flex flex-col" style={{ height: CHAT_HEIGHT }}>
+                {pending !== undefined && (
+                  <div className="shrink-0">
+                    <DeliveryBanner
+                      text={pending.text}
+                      note={pending.note}
+                      sending={pending.sending}
+                      onSendNow={() => onSendNow(chat.id)}
+                      onDismiss={() => onDismissUndelivered(chat.id)}
+                    />
+                  </div>
+                )}
+                <div className="min-h-0 flex-1 [&>div]:h-full">
+                  <TerminalGrid
+                    items={[{ id: chat.id, title: chat.title, subtitle: project.path }]}
+                    onClose={onCloseShell}
+                    tileHeight="100%"
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       {editorOpened && (

@@ -24,6 +24,22 @@ describe('DeliveryBanner', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
+  it('shows a note when one is given, and none otherwise', () => {
+    const { rerender } = render(<DeliveryBanner text="task" onSendNow={vi.fn()} onDismiss={vi.fn()} />);
+    expect(screen.queryByText(/doesn't look ready/)).toBeNull();
+    rerender(<DeliveryBanner text="task" note="Claude doesn't look ready yet." onSendNow={vi.fn()} onDismiss={vi.fn()} />);
+    expect(screen.getByText("Claude doesn't look ready yet.")).toBeTruthy();
+  });
+
+  it('disables Send now while a send is in flight', () => {
+    const onSendNow = vi.fn();
+    render(<DeliveryBanner text="task" sending onSendNow={onSendNow} onDismiss={vi.fn()} />);
+    const button = screen.getByRole('button', { name: 'Send now' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(onSendNow).not.toHaveBeenCalled();
+  });
+
   it('Copy writes the task to the clipboard', () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });

@@ -90,13 +90,21 @@ const bridge = {
     agents: vi.fn(async () => [{ id: 'claude', label: 'Claude', installed: true }]),
     startChat: vi.fn(async () => ({ chatId: 'chat:1', cwd: 'C:/work/alpha' })),
     deliverFirstMessage: vi.fn(async (): Promise<'delivered' | 'timed-out'> => 'delivered'),
-    pasteIntoChat: vi.fn(async () => {}),
+    pasteIntoChat: vi.fn(async (): Promise<'pasted' | 'not-ready'> => 'pasted'),
     createTerminal: vi.fn(async () => ({ terminalId: 'term:p1', cwd: 'C:/work/alpha' })),
   },
 };
 
 const TASK = 'fix the resize bug';
 const BANNER = "Couldn't hand your task to Claude.";
+const NOT_READY = "Claude doesn't look ready yet. Wait for its prompt, or use Copy.";
+
+/** A promise the test settles by hand. */
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
 
 /** The sidebar, so its rows are not confused with the prompt box's project chips. */
 const sidebar = () => within(screen.getByRole('complementary'));
@@ -211,8 +219,90 @@ describe('HomePage', () => {
     expect(await screen.findByText(BANNER)).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Send now' }));
 
-    expect(bridge.projects.pasteIntoChat).toHaveBeenCalledWith('chat:1', TASK);
+    expect(bridge.projects.pasteIntoChat).toHaveBeenCalledWith('chat:1', 'claude', TASK);
     await waitFor(() => expect(screen.queryByText(BANNER)).not.toBeInTheDocument());
+  });
+
+  it('Send now that finds Claude not ready keeps the banner and says why', async () => {
+    bridge.projects.deliverFirstMessage.mockResolvedValueOnce('timed-out');
+    bridge.projects.pasteIntoChat.mockResolvedValueOnce('not-ready');
+    await startChatInAlpha();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Send now' }));
+
+    expect(await screen.findByText(NOT_READY)).toBeVisible();
+    expect(screen.getByText(BANNER)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Send now' })).toBeEnabled();
+  });
+
+  it('Send now that fails keeps the banner with the same note', async () => {
+    bridge.projects.deliverFirstMessage.mockResolvedValueOnce('timed-out');
+    bridge.projects.pasteIntoChat.mockRejectedValueOnce(new Error('gone'));
+    await startChatInAlpha();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Send now' }));
+
+    expect(await screen.findByText(NOT_READY)).toBeVisible();
+    expect(screen.getByText(BANNER)).toBeVisible();
+  });
+
+  it('a double click on Send now pastes once', async () => {
+    bridge.projects.deliverFirstMessage.mockResolvedValueOnce('timed-out');
+    const paste = deferred<'pasted' | 'not-ready'>();
+    bridge.projects.pasteIntoChat.mockReturnValueOnce(paste.promise);
+    await startChatInAlpha();
+
+    const send = await screen.findByRole('button', { name: 'Send now' });
+    fireEvent.click(send);
+    fireEvent.click(send);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send now' })).toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Send now' }));
+
+    paste.resolve('pasted');
+    await waitFor(() => expect(screen.queryByText(BANNER)).not.toBeInTheDocument());
+    expect(bridge.projects.pasteIntoChat).toHaveBeenCalledTimes(1);
+  });
+
+  it('a chat closed while its task is being delivered gets no banner when delivery times out', async () => {
+    const delivery = deferred<'delivered' | 'timed-out'>();
+    bridge.projects.deliverFirstMessage.mockReturnValueOnce(delivery.promise);
+    await startChatInAlpha();
+
+    await userEvent.click(sidebar().getByRole('button', { name: `close ${TASK}` }));
+    await waitFor(() => expect(sidebar().queryByRole('button', { name: TASK })).not.toBeInTheDocument());
+    delivery.resolve('timed-out');
+    await delivery.promise;
+    // Let the outcome's handler run, then look: nothing came back.
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(screen.queryByText(BANNER)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send now', hidden: true })).not.toBeInTheDocument();
+  });
+
+  it('a blank task starts a chat with the default title and delivers nothing', async () => {
+    await openAlpha();
+    const [send] = shown(screen.getAllByRole('button', { name: 'send', hidden: true }));
+    await waitFor(() => expect(send).toBeEnabled());
+    await userEvent.click(send);
+
+    await waitFor(() => expect(visiblePaneIds()).toEqual(['chat:1']));
+    expect(bridge.projects.startChat).toHaveBeenCalledWith('p1', 'claude');
+    expect(sidebar().getByRole('button', { name: 'Claude · Chat 1' })).toBeInTheDocument();
+    expect(bridge.projects.deliverFirstMessage).not.toHaveBeenCalled();
+    expect(screen.queryByText(BANNER)).not.toBeInTheDocument();
+  });
+
+  it('starting a chat from Home while the sidebar shows Servers switches it to Chats', async () => {
+    mainProjects = [alpha];
+    render(<HomePage />);
+    await waitFor(() => expect(shown(screen.getAllByRole('combobox', { name: 'folder', hidden: true }))[0]).toHaveValue('p1'));
+    await userEvent.click(sidebar().getByRole('tab', { name: 'Servers' }));
+    expect(sidebar().getByRole('tab', { name: 'Servers' })).toHaveAttribute('aria-selected', 'true');
+
+    await sendTask();
+
+    await waitFor(() => expect(sidebar().getByRole('tab', { name: 'Chats' })).toHaveAttribute('aria-selected', 'true'));
+    expect(sidebar().getByRole('button', { name: TASK })).toBeInTheDocument();
   });
 
   it('a rejected delivery shows the banner too, and closing the chat drops it', async () => {

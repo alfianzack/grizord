@@ -47,16 +47,23 @@ describe('PromptBox', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it('does not send while busy, nor with blank text, nor without a project', async () => {
+  it('sends blank text too: an empty task starts a chat with nothing to deliver', async () => {
+    const blank = setup();
+    await userEvent.type(task(), '   {Enter}');
+    expect(blank.onSend).toHaveBeenCalledWith('p1', 'claude', '   ');
+    blank.unmount();
+
+    const empty = setup();
+    expect((screen.getByLabelText('send') as HTMLButtonElement).disabled).toBe(false);
+    await userEvent.click(screen.getByLabelText('send'));
+    expect(empty.onSend).toHaveBeenCalledWith('p1', 'claude', '');
+  });
+
+  it('does not send while busy, nor without a project', async () => {
     const busy = setup({ busy: true });
     await userEvent.type(task(), 'x{Enter}');
     expect(busy.onSend).not.toHaveBeenCalled();
     busy.unmount();
-
-    const blank = setup();
-    await userEvent.type(task(), '   {Enter}');
-    expect(blank.onSend).not.toHaveBeenCalled();
-    blank.unmount();
 
     const none = setup({ projectId: null });
     await userEvent.type(task(), 'x{Enter}');

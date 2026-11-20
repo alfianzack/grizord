@@ -3,9 +3,10 @@
 /**
  * Two independent colour settings.
  *
- * The Grid Agent theme (this file's tokens, cycled by the sun button) colours the
- * chrome. The terminal colour scheme (schemes.ts, chosen with the edit button)
- * colours what runs inside a shell. Neither touches the other.
+ * The Grid Agent theme (this file's tokens, picked under Theme in the ⚙ settings
+ * menu) colours the chrome. The terminal colour scheme (schemes.ts, picked under
+ * Terminal colours in the same menu) colours what runs inside a shell. Neither
+ * touches the other.
  *
  * Anything carrying text sits on a panel so it stays readable whichever theme
  * is active; text placed directly on the page uses --color-on-bg, which each

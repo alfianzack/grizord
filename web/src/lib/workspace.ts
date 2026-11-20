@@ -269,8 +269,13 @@ function isWorkspace(v: unknown): v is WorkspaceState {
     && !!s.projects && typeof s.projects === 'object' && !Array.isArray(s.projects)
     && Object.values(s.projects).every(isProjectUi)
     && isStringArray(s.homeTerminalIds)
-    && isStringArray(s.expanded)
-    && (s.sidebarTab === undefined || s.sidebarTab === 'chats' || s.sidebarTab === 'servers');
+    && isStringArray(s.expanded);
+}
+
+/** An unknown stored tab (a newer build's, a typo) is not worth the layout: it shows Chats. */
+function withKnownSidebarTab(s: WorkspaceState): WorkspaceState {
+  const tab: unknown = s.sidebarTab;
+  return tab === undefined || tab === 'chats' || tab === 'servers' ? s : { ...s, sidebarTab: 'chats' };
 }
 
 /** The Editor tabs' folders in a stored tabs v2 layout; anything malformed is skipped. */
@@ -299,7 +304,10 @@ export function loadWorkspace(): { state: WorkspaceState; migratedRootIds: strin
     const raw = localStorage.getItem(WORKSPACE_KEY);
     if (raw) {
       const parsed: unknown = JSON.parse(raw);
-      return { state: isWorkspace(parsed) ? parsed : initialWorkspace(), migratedRootIds: [] };
+      return {
+        state: isWorkspace(parsed) ? withKnownSidebarTab(parsed) : initialWorkspace(),
+        migratedRootIds: [],
+      };
     }
     const legacy = localStorage.getItem(TABS_KEY_V2);
     if (legacy) {

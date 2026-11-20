@@ -139,9 +139,12 @@ describe('sidebar tab and titles', () => {
     expect(sidebarTabOf(state)).toBe('chats');
   });
 
-  it('rejects a stored sidebarTab that is not chats or servers', () => {
+  it('keeps the layout when the stored sidebarTab is unknown, showing Chats', () => {
     localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ ...stateWithOneChat, sidebarTab: 'bogus' }));
-    expect(loadWorkspace().state).toEqual(initialWorkspace());
+    const { state } = loadWorkspace();
+    expect(state.projects.p1.chats).toHaveLength(1);
+    expect(state.sidebarTab).toBe('chats');
+    expect(sidebarTabOf(state)).toBe('chats');
   });
 
   it('round-trips sidebarTab', () => {

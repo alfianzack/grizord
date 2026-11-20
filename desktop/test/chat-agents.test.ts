@@ -49,6 +49,12 @@ describe('chat agents', () => {
     expect(marker.test('?forshortcuts')).toBe(true);
   });
 
+  it('claude ready marker needs the bottom rule too, so a two-line shell prompt does not match', () => {
+    const marker = chatAgentReadyMarker('claude')!;
+    expect(marker.test('─'.repeat(40) + '❯claude╭' + '─'.repeat(40))).toBe(false);
+    expect(marker.test('─'.repeat(40) + '❯')).toBe(false);
+  });
+
   it('claude ready marker does not match the folder trust dialog or a shell prompt', () => {
     const marker = chatAgentReadyMarker('claude')!;
     expect(marker.test("Quicksafetycheck:Isthisaprojectyoucreatedoroneyoutrust?ClaudeCode'llbeabletoread,edit,andexecutefileshere.Securityguide❯No,exitYes,ItrustthisfolderEntertoconfirm·Esctocancel")).toBe(false);

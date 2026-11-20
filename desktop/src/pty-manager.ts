@@ -115,12 +115,38 @@ const DEFAULT_LOW_WATER = 250_000;
  * the compacted text is what makes a marker like /\?forshortcuts/ reliable.
  */
 export function normalizeForMatch(s: string): string {
+  return stripAnsi(s).replace(/\s+/g, '');
+}
+
+function stripAnsi(s: string): string {
   return s
     // OSC: ESC ] ... terminated by BEL or ESC \
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
     // CSI: ESC [ params intermediates final
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/\s+/g, '');
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
+}
+
+/**
+ * The output after the shell echoed `program` and moved to a new line, ANSI
+ * stripped; null while that echo has not been seen. With no program, all of it.
+ *
+ * Matching only past the echo keeps the shell's own prompt out of a readiness
+ * check: a two-line prompt (a rule of ─, then ❯ on the next line) looks like an
+ * agent's input box once whitespace is gone. The line break is what makes it the
+ * echo — a prompt that merely contains the name, as in `C:\...\claude\x>`, is
+ * not followed by one.
+ */
+function afterEchoOf(raw: string, program: string | undefined): string | null {
+  const text = stripAnsi(raw);
+  if (program === undefined) return text;
+  const echo = new RegExp(program.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\r?\\n').exec(text);
+  return echo ? text.slice(echo.index + echo[0].length) : null;
+}
+
+/** The one readiness test, shared by the waiting and the instant check. */
+function readyIn(raw: string, marker: RegExp, afterEcho: string | undefined): boolean {
+  const text = afterEchoOf(raw, afterEcho);
+  return text !== null && marker.test(normalizeForMatch(text));
 }
 
 const PASTE_START = '\x1b[200~';
@@ -220,8 +246,10 @@ export class PtyManager {
 
   /**
    * Resolves true once `marker` has appeared in the shell's output (ANSI and
-   * whitespace stripped, everything since spawn) AND output has then been quiet
-   * for `settleMs`. False on timeout, exit, kill or an unknown session.
+   * whitespace stripped, everything since spawn — or, with `afterEcho`, only
+   * what follows the shell's echo of that program) AND output has then been
+   * quiet for `settleMs`. False on timeout, exit, kill or an unknown session;
+   * with `afterEcho`, also when the echo never shows.
    *
    * Never timing alone: a shell banner, the echoed command and the prompt must
    * not count as an agent's input box being ready.
@@ -229,7 +257,7 @@ export class PtyManager {
   waitForOutput(
     sessionId: string,
     marker: RegExp,
-    opts: { timeoutMs: number; settleMs: number },
+    opts: { timeoutMs: number; settleMs: number; afterEcho?: string },
   ): Promise<boolean> {
     const s = this.#shells.get(sessionId);
     if (!s || s.state !== 'live') return Promise.resolve(false);
@@ -237,6 +265,18 @@ export class PtyManager {
     return new Promise<boolean>((resolve) => {
       // Raw, not normalised per chunk: an escape sequence can straddle two chunks.
       let raw = s.scrollback;
+      // Once the echo is found, `raw` is cut to what follows it, so the window
+      // sliding on can never bring the prompt back into view.
+      let pendingEcho = opts.afterEcho;
+      const ready = (): boolean => {
+        if (pendingEcho !== undefined) {
+          const rest = afterEchoOf(raw, pendingEcho);
+          if (rest === null) return false;
+          raw = rest;
+          pendingEcho = undefined;
+        }
+        return readyIn(raw, marker, undefined);
+      };
       let matched = false;
       let settleTimer: ReturnType<typeof setTimeout> | undefined;
       const watcher = { data: onData, end: () => finish(false) };
@@ -254,7 +294,7 @@ export class PtyManager {
       function onData(d: string) {
         if (!matched) {
           raw = (raw + d).slice(-WATCH_BUFFER_CHARS);
-          matched = marker.test(normalizeForMatch(raw));
+          matched = ready();
           if (!matched) return;
         }
         armSettle();
@@ -262,11 +302,22 @@ export class PtyManager {
 
       const timeoutTimer = setTimeout(() => finish(false), opts.timeoutMs);
       s.watchers.add(watcher);
-      if (marker.test(normalizeForMatch(raw))) {
+      if (ready()) {
         matched = true;
         armSettle();
       }
     });
+  }
+
+  /**
+   * Whether `marker` is in the shell's scrollback right now, under the same
+   * rules as `waitForOutput` (normalised, and only past the echo of
+   * `afterEcho`). False for an unknown or exited shell.
+   */
+  outputMatches(sessionId: string, marker: RegExp, opts: { afterEcho?: string }): boolean {
+    const s = this.#shells.get(sessionId);
+    if (!s || s.state !== 'live') return false;
+    return readyIn(s.scrollback, marker, opts.afterEcho);
   }
 
   /**
@@ -276,14 +327,17 @@ export class PtyManager {
    * paste early and the rest would be read as keystrokes. Enter is a separate
    * write because a TUI that sees it fused to the paste may treat it as part of
    * the pasted text instead of a submit.
+   *
+   * False, with nothing written, for an unknown or exited shell.
    */
-  paste(sessionId: string, text: string): void {
+  paste(sessionId: string, text: string): boolean {
     const s = this.#shells.get(sessionId);
-    if (!s || s.state !== 'live') return;
+    if (!s || s.state !== 'live') return false;
     s.pty.write(PASTE_START + text.replace(/\x1b/g, '') + PASTE_END);
     setTimeout(() => {
       if (s.state === 'live' && this.#shells.get(sessionId) === s) s.pty.write('\r');
     }, PASTE_ENTER_DELAY_MS);
+    return true;
   }
 
   resize(sessionId: string, cols: number, rows: number): void {

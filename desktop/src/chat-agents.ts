@@ -8,12 +8,19 @@ import type { ChatAgent } from '@grid-agent/shared';
 export const CHAT_AGENTS: ReadonlyArray<{
   id: string; label: string; program: string; readyMarker: RegExp;
 }> = [
-  // Matched against whitespace-stripped text. The first alternative is the input box: its top
-  // rule of ─ characters directly followed by the ❯ prompt. The second is the older "? for
-  // shortcuts" hint ("?forshortcuts"), kept for CLI versions that still print it. The folder-trust
-  // dialog also shows "❯ No, exit", but it is preceded by text rather than a rule, so it does not match.
+  // Matched against whitespace-stripped text, and only past the shell's echo of the program. The
+  // first alternative is the whole input box: its top rule of ─ characters, the ❯ prompt, then its
+  // bottom rule, with no other box-drawing between. The bottom rule is what tells it from a
+  // two-line shell prompt (powerlevel10k "solid", starship $fill), whose rule-then-❯ alone would
+  // read the same; a box border (╭╮╰╯│) in between means a different panel, not the input box.
+  // The second alternative is the older "? for shortcuts" hint ("?forshortcuts"), kept for CLI
+  // versions that still print it. The folder-trust dialog also shows "❯ No, exit", but it is
+  // preceded by text rather than a rule, so it does not match.
   // No g/y flag: the regex is reused with .test().
-  { id: 'claude', label: 'Claude', program: 'claude', readyMarker: /─{10,}❯|\?forshortcuts/i },
+  {
+    id: 'claude', label: 'Claude', program: 'claude',
+    readyMarker: /─{10,}❯[^─╭╮╰╯│]*─{10,}|\?forshortcuts/i,
+  },
 ];
 
 /**

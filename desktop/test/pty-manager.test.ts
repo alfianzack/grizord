@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PtyManager } from '../src/pty-manager.ts';
+import { chatAgentReadyMarker } from '../src/chat-agents.ts';
 import type { PtyLike, SpawnArgs } from '../src/pty-manager.ts';
 
 /** A fake PTY. No process is spawned; every test drives it by hand. */
@@ -519,7 +520,7 @@ describe('PtyManager.waitForOutput / paste', () => {
   });
 
   it('pastes as bracketed paste, then Enter as a separate write', async () => {
-    manager.paste('chat:1', 'fix the\nresize bug');
+    expect(manager.paste('chat:1', 'fix the\nresize bug')).toBe(true);
     expect(spawned[0].written.at(-1)).toBe('\x1b[200~fix the\nresize bug\x1b[201~');
     await vi.advanceTimersByTimeAsync(100);
     expect(spawned[0].written.slice(-2)).toEqual(['\x1b[200~fix the\nresize bug\x1b[201~', '\r']);
@@ -530,11 +531,11 @@ describe('PtyManager.waitForOutput / paste', () => {
     expect(spawned[0].written.at(-1)).toBe('\x1b[200~a[201~rm -rf\x1b[201~');
   });
 
-  it('ignores paste into an unknown or exited session', async () => {
-    manager.paste('nope', 'x');
+  it('ignores paste into an unknown or exited session, and says so', async () => {
+    expect(manager.paste('nope', 'x')).toBe(false);
     spawned[0].exit(0);
     const before = spawned[0].written.length;
-    manager.paste('chat:1', 'x');
+    expect(manager.paste('chat:1', 'x')).toBe(false);
     await vi.advanceTimersByTimeAsync(200);
     expect(spawned[0].written).toHaveLength(before);
   });
@@ -544,5 +545,95 @@ describe('PtyManager.waitForOutput / paste', () => {
     spawned[0].exit(0);
     await vi.advanceTimersByTimeAsync(200);
     expect(spawned[0].written.at(-1)).toBe('\x1b[200~x\x1b[201~');
+  });
+});
+
+describe('PtyManager readiness after the echoed command', () => {
+  // The real marker: these are about shell prompts that look like Claude's input box.
+  const CLAUDE = chatAgentReadyMarker('claude')!;
+  const opts = { timeoutMs: 20000, settleMs: 500, afterEcho: 'claude' };
+  /** A two-line prompt (powerlevel10k "solid", starship $fill): a rule, then ❯ on the next line. */
+  const TWO_LINE_PROMPT = '─'.repeat(40) + '\r\n❯ ';
+  /** Claude's input box as it reaches the PTY: rule, prompt and placeholder, rule. */
+  const INPUT_BOX = '\x1b[2m' + '─'.repeat(100) + '\x1b[0m\r\n\x1b[1m❯\x1b[0m Try "edit <filepath> to…"\r\n'
+    + '\x1b[2m' + '─'.repeat(100) + '\x1b[0m\r\n  ⏵⏵ auto mode on (shift+tab to cycle)';
+  let manager: PtyManager;
+  let spawned: FakePty[];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    ({ manager, spawned } = makeManager());
+    manager.createChat('chat:1', '/proj/a', 'claude');
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('a two-line shell prompt is not ready: claude output without the input box times out', async () => {
+    const p = manager.waitForOutput('chat:1', CLAUDE, opts);
+    spawned[0].emit(TWO_LINE_PROMPT);
+    spawned[0].emit('claude\r\n');
+    spawned[0].emit('\x1b[?25l Welcome to Claude Code \r\n' + '─'.repeat(40) + '\r\n');
+    await vi.advanceTimersByTimeAsync(20000);
+    await expect(p).resolves.toBe(false);
+  });
+
+  it('the same prompt, then the echo, then the input box is ready', async () => {
+    const p = manager.waitForOutput('chat:1', CLAUDE, opts);
+    spawned[0].emit(TWO_LINE_PROMPT);
+    spawned[0].emit('\x1b[93mclaude\x1b[0m\r\n');
+    spawned[0].emit(INPUT_BOX);
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(p).resolves.toBe(true);
+  });
+
+  it('a prompt whose path contains \\claude\\ is not the echo', async () => {
+    const p = manager.waitForOutput('chat:1', CLAUDE, opts);
+    spawned[0].emit('C:\\Users\\me\\AppData\\Local\\Temp\\claude\\x> ' + TWO_LINE_PROMPT);
+    spawned[0].emit('claude\r\n');
+    await vi.advanceTimersByTimeAsync(20000);
+    await expect(p).resolves.toBe(false);
+
+    const q = manager.waitForOutput('chat:1', CLAUDE, opts);
+    spawned[0].emit(INPUT_BOX);
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(q).resolves.toBe(true);
+  });
+
+  it('a marker seen only before the echo does not count', async () => {
+    const p = manager.waitForOutput('chat:1', CLAUDE, opts);
+    spawned[0].emit(INPUT_BOX + '\r\n');
+    spawned[0].emit('PS C:\\proj> claude\r\n');
+    await vi.advanceTimersByTimeAsync(20000);
+    await expect(p).resolves.toBe(false);
+  });
+
+  it('never matches when the echo never comes', async () => {
+    const p = manager.waitForOutput('chat:1', CLAUDE, opts);
+    spawned[0].emit(TWO_LINE_PROMPT + INPUT_BOX);
+    await vi.advanceTimersByTimeAsync(20000);
+    await expect(p).resolves.toBe(false);
+  });
+
+  it('finds the echo even when it straddles two chunks', async () => {
+    const p = manager.waitForOutput('chat:1', CLAUDE, opts);
+    spawned[0].emit('PS C:\\proj> cla');
+    spawned[0].emit('ude\r');
+    spawned[0].emit('\n' + INPUT_BOX);
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(p).resolves.toBe(true);
+  });
+
+  it('outputMatches applies the same rule to the scrollback', () => {
+    spawned[0].emit(INPUT_BOX + '\r\nPS C:\\proj> claude\r\n');
+    expect(manager.outputMatches('chat:1', CLAUDE, { afterEcho: 'claude' })).toBe(false);
+    expect(manager.outputMatches('chat:1', CLAUDE, {})).toBe(true);
+    spawned[0].emit(INPUT_BOX);
+    expect(manager.outputMatches('chat:1', CLAUDE, { afterEcho: 'claude' })).toBe(true);
+  });
+
+  it('outputMatches is false for an unknown or exited session', () => {
+    expect(manager.outputMatches('nope', CLAUDE, {})).toBe(false);
+    spawned[0].emit('claude\r\n' + INPUT_BOX);
+    spawned[0].exit(0);
+    expect(manager.outputMatches('chat:1', CLAUDE, { afterEcho: 'claude' })).toBe(false);
   });
 });

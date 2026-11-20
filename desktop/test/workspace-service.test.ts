@@ -15,6 +15,10 @@ let calls: Array<string[]>;
 let onPath: boolean;
 let uuid: number;
 let ready: boolean;
+let matches: boolean;
+let pasteOk: boolean;
+
+const CLAUDE_MARKER = '─{10,}❯[^─╭╮╰╯│]*─{10,}|\\?forshortcuts';
 
 function deps(): WorkspaceDeps {
   return {
@@ -23,10 +27,14 @@ function deps(): WorkspaceDeps {
       createTerminal: (id, cwd) => { calls.push(['terminal', id, cwd]); },
       createChat: (id, cwd, program) => { calls.push(['chat', id, cwd, program]); },
       waitForOutput: async (id, marker, opts) => {
-        calls.push(['wait', id, marker.source, String(opts.timeoutMs)]);
+        calls.push(['wait', id, marker.source, String(opts.timeoutMs), String(opts.afterEcho)]);
         return ready;
       },
-      paste: (id, text) => { calls.push(['paste', id, text]); },
+      outputMatches: (id, marker, opts) => {
+        calls.push(['matches', id, marker.source, String(opts.afterEcho)]);
+        return matches;
+      },
+      paste: (id, text) => { calls.push(['paste', id, text]); return pasteOk; },
     },
     env: { PATH: '/bin' },
     platform: 'linux',
@@ -45,6 +53,8 @@ beforeEach(() => {
   onPath = true;
   uuid = 0;
   ready = true;
+  matches = true;
+  pasteOk = true;
 });
 
 afterEach(() => {
@@ -97,13 +107,18 @@ describe('createProjectTerminal', () => {
 describe('deliverFirstMessage', () => {
   it('pastes the task once claude is ready', async () => {
     await expect(deliverFirstMessage(deps(), 'chat:1', 'claude', 'fix it')).resolves.toBe('delivered');
-    expect(calls).toEqual([['wait', 'chat:1', '─{10,}❯|\\?forshortcuts', '20000'], ['paste', 'chat:1', 'fix it']]);
+    expect(calls).toEqual([['wait', 'chat:1', CLAUDE_MARKER, '20000', 'claude'], ['paste', 'chat:1', 'fix it']]);
   });
 
   it('pastes nothing and reports timed-out when claude never becomes ready', async () => {
     ready = false;
     await expect(deliverFirstMessage(deps(), 'chat:1', 'claude', 'fix it')).resolves.toBe('timed-out');
     expect(calls.some((c) => c[0] === 'paste')).toBe(false);
+  });
+
+  it('keeps the task (timed-out) when the shell is gone by the time it is pasted', async () => {
+    pasteOk = false;
+    await expect(deliverFirstMessage(deps(), 'chat:1', 'claude', 'fix it')).resolves.toBe('timed-out');
   });
 
   it('refuses an unknown agent without waiting', async () => {
@@ -123,11 +138,25 @@ describe('deliverFirstMessage', () => {
 });
 
 describe('pasteIntoChat', () => {
-  it('pastes into a chat id and refuses anything else', () => {
-    pasteIntoChat(deps(), 'chat:1', 'go');
-    expect(calls).toEqual([['paste', 'chat:1', 'go']]);
-    calls = [];
-    expect(() => pasteIntoChat(deps(), 'term:1', 'go')).toThrow(/not a chat/);
+  it('pastes into a chat whose input box is on screen', () => {
+    expect(pasteIntoChat(deps(), 'chat:1', 'claude', 'go')).toBe('pasted');
+    expect(calls).toEqual([['matches', 'chat:1', CLAUDE_MARKER, 'claude'], ['paste', 'chat:1', 'go']]);
+  });
+
+  it('refuses a non-chat id and an unknown agent, touching nothing', () => {
+    expect(() => pasteIntoChat(deps(), 'term:1', 'claude', 'go')).toThrow(/not a chat/);
+    expect(() => pasteIntoChat(deps(), 'chat:1', 'rm -rf', 'go')).toThrow(/unknown agent/);
     expect(calls).toEqual([]);
+  });
+
+  it('writes nothing and reports not-ready when the input box is not on screen', () => {
+    matches = false;
+    expect(pasteIntoChat(deps(), 'chat:1', 'claude', 'go')).toBe('not-ready');
+    expect(calls.some((c) => c[0] === 'paste')).toBe(false);
+  });
+
+  it('reports not-ready when the paste itself fails', () => {
+    pasteOk = false;
+    expect(pasteIntoChat(deps(), 'chat:1', 'claude', 'go')).toBe('not-ready');
   });
 });

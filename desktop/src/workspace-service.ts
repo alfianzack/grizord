@@ -5,7 +5,7 @@ import type { PtyManager } from './pty-manager.ts';
 
 export interface WorkspaceDeps {
   db: Database;
-  ptys: Pick<PtyManager, 'createTerminal' | 'createChat' | 'waitForOutput' | 'paste'>;
+  ptys: Pick<PtyManager, 'createTerminal' | 'createChat' | 'waitForOutput' | 'outputMatches' | 'paste'>;
   env: Record<string, string | undefined>;
   platform: NodeJS.Platform;
   exists: (p: string) => boolean;
@@ -49,30 +49,49 @@ function requireChatId(chatId: string): void {
   if (!chatId.startsWith('chat:')) throw new Error('not a chat');
 }
 
+/** An agent's ready marker and program, or a refusal for an id that is not one. */
+function readinessOf(agentId: string): { marker: RegExp; program: string } {
+  const marker = chatAgentReadyMarker(agentId);
+  const program = chatAgentProgram(agentId);
+  if (!marker || !program) throw new Error(`unknown agent: ${agentId}`);
+  return { marker, program };
+}
+
 /**
  * Hands a chat's first message to the agent CLI once its input box is on
  * screen. Text is only ever pasted after a positive ready match, never typed
- * into whatever is running, so a slow start cannot leak it into a shell.
+ * into whatever is running, so a slow start cannot leak it into a shell. The
+ * match only counts output after the shell echoed the program, so the shell's
+ * own prompt can never pass for the input box.
  */
 export async function deliverFirstMessage(
   deps: WorkspaceDeps, chatId: string, agentId: string, text: string,
 ): Promise<'delivered' | 'timed-out'> {
   requireChatId(chatId);
-  const marker = chatAgentReadyMarker(agentId);
-  if (!marker) throw new Error(`unknown agent: ${agentId}`);
+  const { marker, program } = readinessOf(agentId);
   if (text.trim() === '') return 'delivered';
   const ready = await deps.ptys.waitForOutput(chatId, marker, {
-    timeoutMs: READY_TIMEOUT_MS, settleMs: READY_SETTLE_MS,
+    timeoutMs: READY_TIMEOUT_MS, settleMs: READY_SETTLE_MS, afterEcho: program,
   });
   if (!ready) return 'timed-out';
-  deps.ptys.paste(chatId, text);
-  return 'delivered';
+  // The shell can die between the match and here; then the task stays with the user.
+  return deps.ptys.paste(chatId, text) ? 'delivered' : 'timed-out';
 }
 
-/** The user's explicit "Send now" after a timeout. */
-export function pasteIntoChat(deps: WorkspaceDeps, chatId: string, text: string): void {
+/**
+ * The user's explicit "Send now" after a timeout. It passes the same readiness
+ * check as the automatic delivery, against what is on screen right now: after a
+ * timeout the CLI may never have started, may be showing a dialog, or may have
+ * exited, and Enter must reach none of those. Nothing is written unless it says
+ * 'pasted'.
+ */
+export function pasteIntoChat(
+  deps: WorkspaceDeps, chatId: string, agentId: string, text: string,
+): 'pasted' | 'not-ready' {
   requireChatId(chatId);
-  deps.ptys.paste(chatId, text);
+  const { marker, program } = readinessOf(agentId);
+  if (!deps.ptys.outputMatches(chatId, marker, { afterEcho: program })) return 'not-ready';
+  return deps.ptys.paste(chatId, text) ? 'pasted' : 'not-ready';
 }
 
 export function createProjectTerminal(

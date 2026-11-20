@@ -12,12 +12,14 @@ import { ConnectionsList } from '@/components/ConnectionsList';
 import { ConnectionsPanes } from '@/components/ConnectionsPanes';
 import { Sidebar } from '@/components/Sidebar';
 import { ProjectView } from '@/components/ProjectView';
-import { ThemeButton } from '@/components/ThemeButton';
-import { SchemePicker } from '@/components/SchemePicker';
+import { PromptBox } from '@/components/PromptBox';
+import { Segmented } from '@/components/Segmented';
+import { SettingsMenu } from '@/components/SettingsMenu';
+import { TopBar } from '@/components/TopBar';
 import {
   initialWorkspace, loadWorkspace, saveWorkspace, select, setView, showNewChat, addChat,
   activateChat, renameChat, removeChat, addProjectTerminal, addHomeTerminal, removeTerminal,
-  toggleExpanded, dropProject, shellsOf, reconcileShells,
+  toggleExpanded, dropProject, shellsOf, reconcileShells, setSidebarTab, titleFromMessage,
   type ProjectUi, type Selection, type WorkspaceState,
 } from '@/lib/workspace';
 
@@ -28,6 +30,9 @@ type Shell = Awaited<ReturnType<GridAgentBridge['pty']['list']>>[number];
 const LIVE_POLL_MS = 5000;
 
 const EMPTY_PROJECT: ProjectUi = { chats: [], terminalIds: [], view: 'chat', activeChatId: null };
+
+/** Where Home's prompt box keeps its busy flag and start error; projects use their id. */
+const HOME_KEY = 'home';
 
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -81,6 +86,11 @@ export default function HomePage() {
   const [starting, setStarting] = useState<Record<string, boolean>>({});
   const [startErrors, setStartErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  /** Home's folder choice; null falls back to the first project. */
+  const [homeProjectId, setHomeProjectId] = useState<string | null>(null);
+  const [homeView, setHomeView] = useState<'chat' | 'terminal'>('chat');
+  /** First messages main could not hand to their chat's CLI, by chat id. */
+  const [undelivered, setUndelivered] = useState<Record<string, string>>({});
 
   // Read once, after mount: getBridge() wraps the editor methods afresh on
   // every call, and each Editor reloads whenever the object it was given
@@ -175,7 +185,8 @@ export default function HomePage() {
     return () => clearInterval(timer);
   }, [desktop, anyChat, refreshLive]);
 
-  const openFolder = useCallback(async () => {
+  /** From Home's folder picker the new project is only preselected there; elsewhere it is shown. */
+  const openFolder = useCallback(async (fromHome = false) => {
     const api = getBridge()?.projects;
     if (!api) return;
     setError(null);
@@ -183,6 +194,10 @@ export default function HomePage() {
       const project = await api.open();
       if (!project) return;
       setProjects(await api.list());
+      if (fromHome) {
+        setHomeProjectId(project.id);
+        return;
+      }
       setState((prev) => {
         const shown = showNewChat(select(prev, { kind: 'project', projectId: project.id }), project.id);
         return shown.expanded.includes(project.id) ? shown : toggleExpanded(shown, project.id);
@@ -192,29 +207,81 @@ export default function HomePage() {
     }
   }, []);
 
-  const clearStartError = (projectId: string) => {
-    setStartErrors(({ [projectId]: _, ...rest }) => rest);
+  const clearStartError = (key: string) => {
+    setStartErrors(({ [key]: _, ...rest }) => rest);
   };
 
-  async function startChat(projectId: string, agentId: string) {
+  const dropUndelivered = useCallback((ids: string[]) => {
+    setUndelivered((m) => {
+      if (!ids.some((id) => id in m)) return m;
+      const next = { ...m };
+      for (const id of ids) delete next[id];
+      return next;
+    });
+  }, []);
+
+  /** Chats closed this session; a delivery outcome arriving after must not resurrect a banner. */
+  const closedChatIds = useRef(new Set<string>());
+  const forgetChats = useCallback((ids: string[]) => {
+    for (const id of ids) closedChatIds.current.add(id);
+    dropUndelivered(ids);
+  }, [dropUndelivered]);
+
+  /**
+   * Starts an agent CLI in a project, then has main hand it the typed task.
+   * `key` is whose prompt box sent it (HOME_KEY or the project id), for its
+   * busy flag and error.
+   *
+   * The task never goes to the shell: main pastes it into the CLI's own input
+   * box once that box has appeared. If it never does, the task waits in a
+   * banner above the chat for the user's Copy or Send now.
+   */
+  async function startChat(key: string, projectId: string, agentId: string, text: string) {
     const api = getBridge()?.projects;
-    if (!api || starting[projectId]) return;
-    setStarting((m) => ({ ...m, [projectId]: true }));
-    clearStartError(projectId);
+    if (!api || starting[key]) return;
+    // Cleared in the same batch as busy rises: PromptBox empties its text when
+    // busy drops while no error shows, so a stale error must not survive a
+    // successful retry.
+    setStarting((m) => ({ ...m, [key]: true }));
+    clearStartError(key);
     try {
       const { chatId, cwd } = await api.startChat(projectId, agentId);
       const agentLabel = agents.find((a) => a.id === agentId)?.label ?? agentId;
       setCwdById((m) => ({ ...m, [chatId]: cwd }));
-      setState((prev) => addChat(prev, projectId, { id: chatId, agentId, agentLabel }));
+      setState((prev) => {
+        const added = addChat(prev, projectId, {
+          id: chatId, agentId, agentLabel, title: titleFromMessage(text) ?? undefined,
+        });
+        // Unfolded, so the new chat's row is on show in the sidebar.
+        return added.expanded.includes(projectId) ? added : toggleExpanded(added, projectId);
+      });
+      // Not awaited: the chat shows at once, and the CLI takes a while to be ready.
+      const keep = () => {
+        if (!closedChatIds.current.has(chatId)) setUndelivered((m) => ({ ...m, [chatId]: text }));
+      };
+      void api.deliverFirstMessage(chatId, agentId, text)
+        .then((outcome) => { if (outcome !== 'delivered') keep(); }, keep);
     } catch (e) {
-      // The cap error and "not found on PATH" belong on the new-chat screen,
-      // which stays up; no row is added for a chat that never started.
-      setStartErrors((m) => ({ ...m, [projectId]: messageOf(e) }));
+      // The cap error and "not found on PATH" belong on the prompt box, which
+      // stays up with the task still typed; no row is added for a chat that
+      // never started. Set in the same batch as busy drops (finally, below),
+      // so PromptBox never sees "done without error" and keeps the text.
+      setStartErrors((m) => ({ ...m, [key]: messageOf(e) }));
     } finally {
-      setStarting((m) => ({ ...m, [projectId]: false }));
+      setStarting((m) => ({ ...m, [key]: false }));
       refreshLive();
     }
   }
+
+  /** The banner's Send now: the user asked for the task to be pasted into the CLI. */
+  const sendNow = useCallback((chatId: string) => {
+    const api = getBridge()?.projects;
+    const text = undelivered[chatId];
+    if (!api || text === undefined) return;
+    setError(null);
+    void api.pasteIntoChat(chatId, text)
+      .then(() => dropUndelivered([chatId]), (e: unknown) => setError(messageOf(e)));
+  }, [undelivered, dropUndelivered]);
 
   const openProjectTerminal = useCallback(async (projectId: string) => {
     const api = getBridge()?.projects;
@@ -236,6 +303,7 @@ export default function HomePage() {
       if (!made) return;
       setCwdById((m) => ({ ...m, [made.terminalId]: made.cwd }));
       setState((prev) => select(addHomeTerminal(prev, made.terminalId), { kind: 'home' }));
+      setHomeView('terminal');
     } catch (e) {
       setError(messageOf(e));
     }
@@ -245,7 +313,8 @@ export default function HomePage() {
     void getBridge()?.pty.kill(id).finally(refreshLive);
     // Whichever it is: removeChat ignores a terminal id and removeTerminal a chat id.
     setState((prev) => removeTerminal(removeChat(prev, id), id));
-  }, [refreshLive]);
+    forgetChats([id]);
+  }, [refreshLive, forgetChats]);
 
   // Ctrl+N / Ctrl+T arrive from main, which catches them before xterm can.
   useEffect(() => {
@@ -276,6 +345,7 @@ export default function HomePage() {
     }
     const pty = getBridge()?.pty;
     for (const id of shells) void pty?.kill(id);
+    forgetChats(shells);
     try {
       await api.remove(projectId);
       setProjects((list) => list.filter((p) => p.id !== projectId));
@@ -302,9 +372,22 @@ export default function HomePage() {
     });
   }
 
+  /** The sidebar's global "+ New chat": Home, its folder set to the project on show. */
+  function newChatAtHome() {
+    if (state.selection.kind === 'project') setHomeProjectId(state.selection.projectId);
+    setHomeView('chat');
+    setState((prev) => select(prev, { kind: 'home' }));
+  }
+
   // The browser build has only the SDK agents to show.
   const selection: Selection = desktop ? state.selection : { kind: 'agents' };
   const shownState = selection === state.selection ? state : { ...state, selection };
+  // A remembered folder that has since been removed falls back like none.
+  const homeProject = projects.some((p) => p.id === homeProjectId)
+    ? homeProjectId
+    : projects[0]?.id ?? null;
+  // One menu for every view's top bar: theme, terminal colours, the agents page.
+  const settings = <SettingsMenu onOpenAgents={() => selectFromSidebar({ kind: 'agents' })} />;
 
   return (
     // Bleeds over the layout's padding so the sidebar runs the window's full height.
@@ -324,23 +407,18 @@ export default function HomePage() {
         onSelect={selectFromSidebar}
         onToggle={(id) => setState((p) => toggleExpanded(p, id))}
         onOpenFolder={() => void openFolder()}
-        onNewChat={(id) => {
+        onNewChat={newChatAtHome}
+        onNewChatIn={(id) => {
           clearStartError(id);
           setState((p) => showNewChat(select(p, { kind: 'project', projectId: id }), id));
         }}
+        onSidebarTab={(tab) => setState((p) => setSidebarTab(p, tab))}
         onActivateChat={(projectId, chatId) => setState((p) => activateChat(
           select(p, { kind: 'project', projectId }), projectId, chatId,
         ))}
         onRenameChat={(chatId, title) => setState((p) => renameChat(p, chatId, title))}
         onCloseChat={closeShell}
         onRemoveProject={(id) => void removeProject(id)}
-        footer={(
-          // Two independent settings: Grid Agent's colour, and the terminals' colour.
-          <div className="flex items-center gap-1">
-            <ThemeButton />
-            <SchemePicker />
-          </div>
-        )}
       />
 
       <div className="min-w-0 flex-1 space-y-3 overflow-y-auto px-6 py-5">
@@ -368,23 +446,42 @@ export default function HomePage() {
           Project views stay mounted for a related reason too: unsaved edits
           live in their Editor's Monaco models, and unmounting would drop them on
           a switch. Every listed project is rendered — one never opened is only
-          a hidden new-chat screen, and ProjectView mounts its editor lazily.
+          a hidden prompt box, and ProjectView mounts its editor lazily.
 
           The SDK agents view owns no terminals, so it can keep mounting on demand.
         */}
         {desktop && (
           <div hidden={selection.kind !== 'home'}>
-            {/* TerminalsTab offers "+ New terminal" itself, empty or not. */}
-            <div className="mb-3 border-b border-[var(--color-border)] pb-2 font-semibold text-[var(--color-text)]">
-              Home
+            <TopBar title="New chat" settings={settings}>
+              <Segmented<'chat' | 'terminal'>
+                label="Home view"
+                options={[{ id: 'chat', label: 'New chat' }, { id: 'terminal', label: 'Terminal' }]}
+                value={homeView}
+                onChange={setHomeView}
+              />
+            </TopBar>
+            <div hidden={homeView !== 'chat'}>
+              <PromptBox
+                projects={projects}
+                projectId={homeProject}
+                agents={agents}
+                busy={starting[HOME_KEY] ?? false}
+                error={startErrors[HOME_KEY] ?? null}
+                onPickProject={setHomeProjectId}
+                onOpenFolder={() => void openFolder(true)}
+                onSend={(projectId, agentId, text) => void startChat(HOME_KEY, projectId, agentId, text)}
+              />
             </div>
-            <TerminalsTab
-              terminalIds={state.homeTerminalIds}
-              cwdById={cwdById}
-              desktop={desktop}
-              onOpen={() => void openHomeTerminal()}
-              onClose={closeShell}
-            />
+            <div hidden={homeView !== 'terminal'}>
+              {/* TerminalsTab offers "+ New terminal" itself, empty or not. */}
+              <TerminalsTab
+                terminalIds={state.homeTerminalIds}
+                cwdById={cwdById}
+                desktop={desktop}
+                onOpen={() => void openHomeTerminal()}
+                onClose={closeShell}
+              />
+            </div>
           </div>
         )}
 
@@ -392,6 +489,7 @@ export default function HomePage() {
           <ProjectView
             key={project.id}
             project={project}
+            projects={projects}
             ui={state.projects[project.id] ?? EMPTY_PROJECT}
             hidden={!(selection.kind === 'project' && selection.projectId === project.id)}
             editor={editor}
@@ -400,8 +498,12 @@ export default function HomePage() {
             agents={agents}
             starting={starting[project.id] ?? false}
             startError={startErrors[project.id] ?? null}
+            settings={settings}
+            undelivered={undelivered}
             onView={(view) => setState((p) => setView(p, project.id, view))}
-            onStart={(agentId) => void startChat(project.id, agentId)}
+            onSend={(projectId, agentId, text) => void startChat(project.id, projectId, agentId, text)}
+            onSendNow={sendNow}
+            onDismissUndelivered={(chatId) => dropUndelivered([chatId])}
             onNewTerminal={() => void openProjectTerminal(project.id)}
             onCloseShell={closeShell}
             onDirtyCount={(n) => {
@@ -414,26 +516,23 @@ export default function HomePage() {
 
         {desktop && (
           <div hidden={selection.kind !== 'connections'}>
-            <div className="mb-3 border-b border-[var(--color-border)] pb-2 font-semibold text-[var(--color-text)]">
-              Connections
-            </div>
+            <TopBar title="Servers" settings={settings} />
             <ConnectionsPanes c={connections} />
           </div>
         )}
 
         {selection.kind === 'agents' && (
-          <>
-            <div className="flex items-center gap-3 border-b border-[var(--color-border)] pb-2">
-              <span className="font-semibold text-[var(--color-text)]">Agents (SDK)</span>
+          <div>
+            <TopBar title="Agents (SDK)" settings={settings}>
               <Link
                 href="/sessions/new"
-                className="ml-auto text-xs text-[var(--color-on-bg)] underline-offset-2 hover:underline"
+                className="text-xs text-[var(--color-on-bg)] underline-offset-2 hover:underline"
               >
                 new agent session →
               </Link>
-            </div>
+            </TopBar>
             <AgentsTab summaries={summaries} />
-          </>
+          </div>
         )}
       </div>
     </div>

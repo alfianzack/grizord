@@ -20,6 +20,9 @@ export function SettingsMenu({ onOpenAgents }: { onOpenAgents: () => void }) {
 
   useEffect(() => {
     if (!open) return;
+    // Every view's top bar has its own menu, so another one may have changed
+    // the theme since this one last looked.
+    setThemeId(loadThemeId());
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
     const onDown = (e: MouseEvent) => {
       if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
@@ -57,8 +60,8 @@ export function SettingsMenu({ onOpenAgents }: { onOpenAgents: () => void }) {
       {open && (
         <div
           role="menu"
-          // Opens upward: the button sits at the sidebar's bottom-left.
-          className="absolute bottom-full left-0 z-30 mb-1 w-56 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+          // Opens downward and leftward: the button sits at the top bar's right end.
+          className="absolute right-0 top-full z-30 mt-1 w-56 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
         >
           <p className="px-3 pb-1 pt-1.5 text-xs text-[var(--color-muted)]">Theme</p>
           {THEMES.map((t) => (

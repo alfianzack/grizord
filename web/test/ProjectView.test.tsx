@@ -23,10 +23,14 @@ function ui(over: Partial<ProjectUi> = {}): ProjectUi {
   return { chats: [], terminalIds: [], view: 'chat', activeChatId: null, ...over };
 }
 
-function setup(u: ProjectUi, onView = vi.fn()) {
+function setup(u: ProjectUi, onView = vi.fn(), over: { project?: Project; undelivered?: Record<string, string> } = {}) {
+  const shown = over.project ?? project;
   const props = {
-    project, ui: u, hidden: false, editor, desktop: true, onView, onStart: vi.fn(),
+    project: shown, projects: [shown], ui: u, hidden: false, editor, desktop: true, onView,
     agents, starting: false, startError: null, cwdById: {},
+    settings: <button type="button">settings</button>,
+    undelivered: over.undelivered ?? {},
+    onSend: vi.fn(), onSendNow: vi.fn(), onDismissUndelivered: vi.fn(),
     onNewTerminal: vi.fn(), onCloseShell: vi.fn(), onDirtyCount: vi.fn(),
   };
   const r = render(<ProjectView {...props} />);
@@ -41,8 +45,39 @@ const chats = [
 describe('ProjectView', () => {
   it('shows the new-chat screen when no chat is active', () => {
     setup(ui());
-    expect(screen.getByRole('button', { name: 'Start chat' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'New chat' })).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'task' })).toBeTruthy();
+    // The folder is fixed to this project: a label, not a picker.
+    expect(screen.getByLabelText('folder').textContent).toBe('grid-agent');
+    expect(screen.getByRole('navigation', { name: 'breadcrumb' }).textContent).toBe('grid-agent / New chat');
+  });
+
+  it('sends the typed task for this project', async () => {
+    const { props } = setup(ui());
+    await userEvent.type(screen.getByRole('textbox', { name: 'task' }), 'fix it{Enter}');
+    expect(props.onSend).toHaveBeenCalledWith('p1', 'claude', 'fix it');
+  });
+
+  it('breadcrumb shows the project and the active chat', () => {
+    const alpha: Project = { id: 'p1', name: 'alpha', path: 'C:/work/alpha', exists: true };
+    const fixBug = [{ id: 'c1', agentId: 'claude', agentLabel: 'Claude', title: 'Fix bug' }];
+    setup(ui({ chats: fixBug, activeChatId: 'c1' }), vi.fn(), { project: alpha });
+    expect(screen.getByRole('navigation', { name: 'breadcrumb' }).textContent).toBe('alpha / Fix bug');
+  });
+
+  it('shows the delivery banner over the active chat when its task was not delivered', async () => {
+    const { props } = setup(ui({ chats, activeChatId: 'c1' }), vi.fn(), { undelivered: { c1: 'fix the resize bug' } });
+    const banner = screen.getByText("Couldn't hand your task to Claude.");
+    expect(banner.closest('[hidden]')).toBeNull();
+    expect(screen.getByText('fix the resize bug')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Send now' }));
+    expect(props.onSendNow).toHaveBeenCalledWith('c1');
+    await userEvent.click(screen.getByRole('button', { name: 'dismiss' }));
+    expect(props.onDismissUndelivered).toHaveBeenCalledWith('c1');
+  });
+
+  it('shows no banner for a chat whose task was delivered', () => {
+    setup(ui({ chats, activeChatId: 'c2' }), vi.fn(), { undelivered: { c1: 'fix the resize bug' } });
+    expect(screen.queryByRole('button', { name: 'Send now' })).toBeNull();
   });
 
   it('switching views keeps chat panes mounted', () => {
@@ -63,9 +98,10 @@ describe('ProjectView', () => {
     expect(screen.getByTestId('editor').closest('[hidden]')).toBeTruthy();
   });
 
-  it('the chat tab is titled after the active chat', async () => {
+  it('the Chat | Editor | Terminal switch picks the view', async () => {
     const { props } = setup(ui({ chats, activeChatId: 'c2', view: 'editor' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Claude 2' }));
+    expect(screen.getByRole('tab', { name: 'Editor' }).getAttribute('aria-selected')).toBe('true');
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }));
     expect(props.onView).toHaveBeenCalledWith('chat');
   });
 });

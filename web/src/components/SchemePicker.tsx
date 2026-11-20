@@ -36,9 +36,10 @@ export function SchemePicker() {
         <div
           role="dialog"
           aria-label="terminal colour schemes"
-          // Opens up and to the right: the button sits in the sidebar footer at
-          // the window's bottom-left, so right-0/top-full put the panel off-screen.
-          className="absolute left-0 bottom-full z-20 mb-1 w-72 rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-lg"
+          // Opens down and to the left: the button sits inside the ⚙ menu, which
+          // hangs from the top bar's right end, so opening up or rightward would
+          // put the panel off-screen.
+          className="absolute right-0 top-full z-40 mt-1 w-72 rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-lg"
         >
           <p className="px-1 pb-2 text-xs text-[var(--color-muted)]">Terminal colour scheme</p>
           <ul className="max-h-80 space-y-1 overflow-y-auto">

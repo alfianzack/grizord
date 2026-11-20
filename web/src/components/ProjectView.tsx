@@ -1,27 +1,31 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { ChatAgent, Project } from '@grid-agent/shared';
 import type { GridAgentBridge } from '@/lib/bridge';
 import type { ProjectUi, View } from '@/lib/workspace';
 import { TerminalGrid } from './TerminalGrid';
 import { TerminalsTab } from './TerminalsTab';
 import { EditorTab } from './EditorTab';
-import { NewChatScreen } from './NewChatScreen';
+import { PromptBox } from './PromptBox';
+import { TopBar } from './TopBar';
+import { Segmented } from './Segmented';
+import { DeliveryBanner } from './DeliveryBanner';
 
 type Editor = NonNullable<GridAgentBridge['editor']>;
 
 /**
  * A chat runs to the bottom of the window: the main column's vertical padding
- * (1.25rem top and bottom) plus this view's Chat / Editor / Terminal bar.
+ * (1.25rem top and bottom) plus this view's 38px top bar and its 0.75rem
+ * margin, with a little to spare.
  * Measured with CSS, not flex, because every view here is toggled with the
  * `hidden` attribute and a `display` class on it would fight that.
  */
 const CHAT_HEIGHT = 'calc(100vh - 6rem)';
 
 /**
- * One project's main area: a top bar of Chat / Editor / Terminal and the three
- * views under it.
+ * One project's main area: a top bar (breadcrumb, Chat / Editor / Terminal,
+ * ⚙) and the three views under it.
  *
  * Every view that has live state stays mounted and is hidden with CSS. A chat
  * pane unmounted would take its xterm (and scrollback) with it, and the editor
@@ -30,10 +34,12 @@ const CHAT_HEIGHT = 'calc(100vh - 6rem)';
  * projects are visited only for their chat.
  */
 export function ProjectView({
-  project, ui, hidden, editor, desktop, cwdById, agents, starting, startError,
-  onView, onStart, onNewTerminal, onCloseShell, onDirtyCount,
+  project, projects, ui, hidden, editor, desktop, cwdById, agents, starting, startError,
+  settings, undelivered,
+  onView, onSend, onSendNow, onDismissUndelivered, onNewTerminal, onCloseShell, onDirtyCount,
 }: {
   project: Project;
+  projects: Project[];
   ui: ProjectUi;
   hidden: boolean;
   /** undefined outside the desktop app. */
@@ -44,8 +50,14 @@ export function ProjectView({
   agents: ChatAgent[];
   starting: boolean;
   startError: string | null;
+  /** The ⚙ menu, shown at the top bar's right. */
+  settings: ReactNode;
+  /** First messages main could not hand over, by chat id. */
+  undelivered: Record<string, string>;
   onView: (view: View) => void;
-  onStart: (agentId: string) => void;
+  onSend: (projectId: string, agentId: string, text: string) => void;
+  onSendNow: (chatId: string) => void;
+  onDismissUndelivered: (chatId: string) => void;
   onNewTerminal: () => void;
   onCloseShell: (id: string) => void;
   onDirtyCount: (count: number) => void;
@@ -58,43 +70,52 @@ export function ProjectView({
   const activeChat = ui.chats.find((c) => c.id === ui.activeChatId) ?? null;
   const chatLabel = activeChat?.title ?? 'New chat';
 
-  const tab = (view: View, label: string) => (
-    <button
-      key={view}
-      type="button"
-      onClick={() => onView(view)}
-      aria-current={ui.view === view ? 'page' : undefined}
-      className={`rounded px-3 py-1 text-sm ${
-        ui.view === view
-          ? 'bg-[var(--color-panel)] text-[var(--color-text)]'
-          : 'text-[var(--color-muted)] hover:text-[var(--color-text)]'
-      }`}
-    >
-      {label}
-    </button>
-  );
-
   return (
     <div hidden={hidden}>
-      <div className="mb-3 flex items-center gap-2 border-b border-[var(--color-border)] pb-2">
-        <span className="mr-2 font-semibold text-[var(--color-text)]">{project.name}</span>
-        {tab('chat', chatLabel)}
-        {tab('editor', 'Editor')}
-        {tab('terminal', 'Terminal')}
-      </div>
+      <TopBar
+        title={(
+          <>
+            <span className="text-[var(--color-muted)]">{project.name}</span> / <span>{chatLabel}</span>
+          </>
+        )}
+        settings={settings}
+      >
+        <Segmented<View>
+          label="Project view"
+          options={[
+            { id: 'chat', label: 'Chat' },
+            { id: 'editor', label: 'Editor' },
+            { id: 'terminal', label: 'Terminal' },
+          ]}
+          value={ui.view}
+          onChange={onView}
+        />
+      </TopBar>
 
       <div hidden={ui.view !== 'chat'}>
         {ui.activeChatId === null && (
-          <NewChatScreen
-            project={project}
+          <PromptBox
+            projects={projects}
+            projectId={project.id}
+            fixedProject
             agents={agents}
             busy={starting}
             error={startError}
-            onStart={onStart}
+            // The folder is fixed to this project, so there is nothing to pick.
+            onPickProject={() => {}}
+            onOpenFolder={() => {}}
+            onSend={onSend}
           />
         )}
         {ui.chats.map((chat) => (
           <div key={chat.id} hidden={chat.id !== ui.activeChatId}>
+            {undelivered[chat.id] !== undefined && (
+              <DeliveryBanner
+                text={undelivered[chat.id]}
+                onSendNow={() => onSendNow(chat.id)}
+                onDismiss={() => onDismissUndelivered(chat.id)}
+              />
+            )}
             <TerminalGrid
               items={[{ id: chat.id, title: chat.title, subtitle: project.path }]}
               onClose={onCloseShell}

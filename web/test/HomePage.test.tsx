@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Project, SessionSummary } from '@grid-agent/shared';
 
@@ -89,21 +89,53 @@ const bridge = {
     remove: vi.fn(async (id: string) => { mainProjects = mainProjects.filter((p) => p.id !== id); }),
     agents: vi.fn(async () => [{ id: 'claude', label: 'Claude', installed: true }]),
     startChat: vi.fn(async () => ({ chatId: 'chat:1', cwd: 'C:/work/alpha' })),
+    deliverFirstMessage: vi.fn(async (): Promise<'delivered' | 'timed-out'> => 'delivered'),
+    pasteIntoChat: vi.fn(async () => {}),
     createTerminal: vi.fn(async () => ({ terminalId: 'term:p1', cwd: 'C:/work/alpha' })),
   },
 };
 
-const startButton = () => screen.findByRole('button', { name: 'Start chat' });
+const TASK = 'fix the resize bug';
+const BANNER = "Couldn't hand your task to Claude.";
+
+/** The sidebar, so its rows are not confused with the prompt box's project chips. */
+const sidebar = () => within(screen.getByRole('complementary'));
+
+/** Elements not inside a hidden view. */
+function shown<T extends HTMLElement>(els: T[]): T[] {
+  return els.filter((el) => !el.closest('[hidden]'));
+}
+
+/** The one prompt box on screen (Home's or a project's), once it is there. */
+async function visibleTask(): Promise<HTMLElement> {
+  return waitFor(() => {
+    const boxes = shown(screen.getAllByRole('textbox', { name: 'task', hidden: true }));
+    expect(boxes).toHaveLength(1);
+    return boxes[0];
+  });
+}
+
+/** Types a task into the visible prompt box and sends it once an agent is known. */
+async function sendTask(text = TASK) {
+  await userEvent.type(await visibleTask(), text);
+  const send = await waitFor(() => {
+    const [button] = shown(screen.getAllByRole('button', { name: 'send', hidden: true }));
+    expect(button).toBeEnabled();
+    return button;
+  });
+  await userEvent.click(send);
+}
 
 async function openAlpha() {
   render(<HomePage />);
-  await userEvent.click(await screen.findByRole('button', { name: '+ Open folder' }));
-  await startButton();
+  await userEvent.click(await sidebar().findByRole('button', { name: '+ Open folder' }));
+  await waitFor(() => expect(screen.getByRole('navigation', { name: 'breadcrumb' })).toHaveTextContent('alpha / New chat'));
+  await visibleTask();
 }
 
 async function startChatInAlpha() {
   await openAlpha();
-  await userEvent.click(await startButton());
+  await sendTask();
   await waitFor(() => expect(visiblePaneIds()).toEqual(['chat:1']));
 }
 
@@ -128,28 +160,90 @@ describe('HomePage', () => {
   it('opens a folder as a project and lands on its new-chat screen', async () => {
     await openAlpha();
     expect(bridge.projects.open).toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'alpha' })).toBeInTheDocument();
-    expect(screen.getByText(/Opens the Claude CLI in C:\/work\/alpha/)).toBeVisible();
+    expect(sidebar().getByRole('button', { name: 'alpha' })).toBeInTheDocument();
+    // The project's own prompt box, its folder fixed rather than picked.
+    const [folder] = shown(screen.getAllByLabelText('folder'));
+    expect(folder.tagName).toBe('SPAN');
+    expect(folder).toHaveTextContent('alpha');
   });
 
-  it('starting a chat adds Claude · Chat 1 under the project and shows its pane', async () => {
+  it('starting a chat adds one titled after its task under the project and shows its pane', async () => {
     await startChatInAlpha();
     expect(bridge.projects.startChat).toHaveBeenCalledWith('p1', 'claude');
+    // The task never travels with the start: it is delivered separately.
     expect(bridge.projects.startChat.mock.calls[0]).toHaveLength(2);
-    // The sidebar row and the project's top-bar tab both carry its name.
-    expect(screen.getAllByText('Claude · Chat 1').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: 'Start chat' })).not.toBeInTheDocument();
+    expect(sidebar().getByRole('button', { name: TASK })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'breadcrumb' })).toHaveTextContent(`alpha / ${TASK}`);
+    expect(shown(screen.queryAllByRole('textbox', { name: 'task', hidden: true }))).toHaveLength(0);
   });
 
-  it('a cap error on start shows the message and adds no chat', async () => {
+  it('a cap error on start shows the message, keeps the task and adds no chat', async () => {
     bridge.projects.startChat.mockRejectedValueOnce(new Error('shell limit reached (24 open)'));
     await openAlpha();
-    await userEvent.click(await startButton());
+    await sendTask();
 
     expect(await screen.findByText('shell limit reached (24 open)')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Start chat' })).toBeVisible();
-    expect(screen.queryByText('Claude · Chat 1')).not.toBeInTheDocument();
+    expect(await visibleTask()).toHaveValue(TASK);
+    expect(sidebar().queryByText(TASK)).not.toBeInTheDocument();
     expect(screen.queryAllByTestId('terminal-pane')).toHaveLength(0);
+    expect(bridge.projects.deliverFirstMessage).not.toHaveBeenCalled();
+  });
+
+  it('typing a task on Home starts a chat titled after it and delivers the task', async () => {
+    mainProjects = [alpha];
+    render(<HomePage />);
+    await waitFor(() => expect(shown(screen.getAllByRole('combobox', { name: 'folder', hidden: true }))[0]).toHaveValue('p1'));
+    expect(screen.getByRole('navigation', { name: 'breadcrumb' })).toHaveTextContent(/^New chat$/);
+
+    await sendTask();
+
+    await waitFor(() => expect(bridge.projects.startChat).toHaveBeenCalledWith('p1', 'claude'));
+    await waitFor(() => expect(bridge.projects.deliverFirstMessage).toHaveBeenCalledWith('chat:1', 'claude', TASK));
+    await waitFor(() => expect(visiblePaneIds()).toEqual(['chat:1']));
+    expect(sidebar().getByRole('button', { name: TASK })).toBeInTheDocument();
+    expect(screen.queryByText(BANNER)).not.toBeInTheDocument();
+  });
+
+  it('a timed-out delivery shows the banner, and Send now pastes and clears it', async () => {
+    bridge.projects.deliverFirstMessage.mockResolvedValueOnce('timed-out');
+    await startChatInAlpha();
+
+    expect(await screen.findByText(BANNER)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Send now' }));
+
+    expect(bridge.projects.pasteIntoChat).toHaveBeenCalledWith('chat:1', TASK);
+    await waitFor(() => expect(screen.queryByText(BANNER)).not.toBeInTheDocument());
+  });
+
+  it('a rejected delivery shows the banner too, and closing the chat drops it', async () => {
+    bridge.projects.deliverFirstMessage.mockRejectedValueOnce(new Error('gone'));
+    await startChatInAlpha();
+    expect(await screen.findByText(BANNER)).toBeVisible();
+
+    await userEvent.click(sidebar().getByRole('button', { name: `close ${TASK}` }));
+    await waitFor(() => expect(screen.queryByText(BANNER)).not.toBeInTheDocument());
+  });
+
+  it('+ New chat preselects the project that was showing', async () => {
+    mainProjects = [alpha, beta];
+    render(<HomePage />);
+    await userEvent.click(await sidebar().findByRole('button', { name: 'beta' }));
+    await waitFor(() => expect(screen.getByRole('navigation', { name: 'breadcrumb' })).toHaveTextContent('beta / New chat'));
+
+    await userEvent.click(sidebar().getByRole('button', { name: 'New chat' }));
+
+    await waitFor(() => expect(screen.getByRole('navigation', { name: 'breadcrumb' })).toHaveTextContent(/^New chat$/));
+    const [folder] = shown(screen.getAllByRole('combobox', { name: 'folder', hidden: true }));
+    expect(folder).toHaveValue('p2');
+  });
+
+  it('the settings menu opens Agents (SDK)', async () => {
+    render(<HomePage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'settings' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Agents (SDK)' }));
+
+    expect(await screen.findByText(/No agent sessions/)).toBeVisible();
+    expect(screen.getByRole('link', { name: 'new agent session →' })).toBeVisible();
   });
 
   it('switching projects keeps every pane mounted', async () => {
@@ -158,9 +252,9 @@ describe('HomePage', () => {
     const mountedOnce = [...paneMounts];
     paneUnmounts.length = 0;
 
-    await userEvent.click(screen.getByRole('button', { name: 'beta' }));
+    await userEvent.click(sidebar().getByRole('button', { name: 'beta' }));
     await waitFor(() => expect(visiblePaneIds()).toEqual([]));
-    await userEvent.click(screen.getByRole('button', { name: 'alpha' }));
+    await userEvent.click(sidebar().getByRole('button', { name: 'alpha' }));
     await waitFor(() => expect(visiblePaneIds()).toEqual(['chat:1']));
 
     // The same xterm as before the trip: never torn down, never rebuilt.
@@ -173,7 +267,9 @@ describe('HomePage', () => {
     expect(shortcutHandlers.length).toBeGreaterThan(0);
 
     shortcutHandlers[0]('new-tab');
-    expect(await startButton()).toBeVisible();
+    await waitFor(() => expect(visiblePaneIds()).toEqual([]));
+    expect(await visibleTask()).toBeVisible();
+    expect(screen.getByRole('navigation', { name: 'breadcrumb' })).toHaveTextContent('alpha / New chat');
 
     shortcutHandlers[0]('new-terminal');
     await waitFor(() => expect(bridge.projects.createTerminal).toHaveBeenCalledWith('p1'));
@@ -183,7 +279,7 @@ describe('HomePage', () => {
 
   it("a project's empty Terminal view opens its first terminal by click", async () => {
     await openAlpha();
-    await userEvent.click(screen.getByRole('button', { name: 'Terminal' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Terminal' }));
     const visible = screen.getAllByRole('button', { name: '+ New terminal' })
       .filter((el) => !el.closest('[hidden]'));
     expect(visible).toHaveLength(1);
@@ -193,29 +289,36 @@ describe('HomePage', () => {
     await waitFor(() => expect(visiblePaneIds()).toEqual(['term:p1']));
   });
 
-  it('Ctrl+N with Home selected opens a Home shell', async () => {
+  it('Ctrl+N with Home selected opens a Home shell in its Terminal view', async () => {
     render(<HomePage />);
-    await screen.findByRole('button', { name: 'Home' });
+    await visibleTask();
     await waitFor(() => expect(shortcutHandlers.length).toBeGreaterThan(0));
 
     shortcutHandlers[0]('new-terminal');
     await waitFor(() => expect(bridge.pty.createTerminal).toHaveBeenCalledWith(false));
     await waitFor(() => expect(visiblePaneIds()).toEqual(['term:home']));
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true');
     expect(bridge.projects.createTerminal).not.toHaveBeenCalled();
+
+    // Back to the prompt: the shell stays mounted behind it.
+    await userEvent.click(screen.getByRole('tab', { name: 'New chat' }));
+    expect(visiblePaneIds()).toEqual([]);
+    expect(paneUnmounts).toEqual([]);
+    expect(await visibleTask()).toBeVisible();
   });
 
   it('removing a project with live shells asks first and kills them on confirm', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     await startChatInAlpha();
 
-    fireEvent.contextMenu(screen.getByRole('button', { name: 'alpha' }));
+    fireEvent.contextMenu(sidebar().getByRole('button', { name: 'alpha' }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Remove from sidebar' }));
 
     expect(confirm).toHaveBeenCalledWith('Remove alpha? This closes 1 chat(s)/terminal(s).');
     expect(bridge.pty.kill).toHaveBeenCalledWith('chat:1');
     await waitFor(() => expect(bridge.projects.remove).toHaveBeenCalledWith('p1'));
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'alpha' })).not.toBeInTheDocument();
+      expect(sidebar().queryByRole('button', { name: 'alpha' })).not.toBeInTheDocument();
       expect(screen.queryAllByTestId('terminal-pane')).toHaveLength(0);
     });
   });
@@ -224,13 +327,13 @@ describe('HomePage', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     await startChatInAlpha();
 
-    fireEvent.contextMenu(screen.getByRole('button', { name: 'alpha' }));
+    fireEvent.contextMenu(sidebar().getByRole('button', { name: 'alpha' }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Remove from sidebar' }));
 
     expect(confirm).toHaveBeenCalled();
     expect(bridge.pty.kill).not.toHaveBeenCalled();
     expect(bridge.projects.remove).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'alpha' })).toBeInTheDocument();
+    expect(sidebar().getByRole('button', { name: 'alpha' })).toBeInTheDocument();
     expect(visiblePaneIds()).toEqual(['chat:1']);
   });
 
@@ -265,8 +368,10 @@ describe('HomePage', () => {
     // ...and its pane never mounted at all, so it never flashed "unknown session".
     expect(paneMounts).not.toContain('chat:gone');
     // The remote shell belongs to Connections, never adopted into Home.
-    await userEvent.click(screen.getByRole('button', { name: 'Home' }));
+    await userEvent.click(sidebar().getByRole('button', { name: 'New chat' }));
     await waitFor(() => expect(visiblePaneIds()).toEqual([]));
+    await userEvent.click(screen.getByRole('tab', { name: 'Terminal' }));
+    expect(visiblePaneIds()).toEqual([]);
   });
 
   it('migrates editor tabs to projects on first load', async () => {
@@ -279,7 +384,7 @@ describe('HomePage', () => {
     }));
     render(<HomePage />);
 
-    expect(await screen.findByRole('button', { name: 'alpha' })).toBeInTheDocument();
+    expect(await sidebar().findByRole('button', { name: 'alpha' })).toBeInTheDocument();
     expect(bridge.projects.adopt).toHaveBeenCalledWith('p1');
     expect(bridge.projects.adopt).toHaveBeenCalledTimes(1);
     // The old key is left in place for a downgrade.
@@ -292,7 +397,7 @@ describe('HomePage', () => {
 
     expect(await screen.findByText(/No agent sessions/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Agents (SDK)' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Home' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New chat' })).not.toBeInTheDocument();
     expect(screen.queryByText('Projects')).not.toBeInTheDocument();
     expect(screen.queryByText('Connections')).not.toBeInTheDocument();
   });

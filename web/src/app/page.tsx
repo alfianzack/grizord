@@ -81,6 +81,11 @@ export default function HomePage() {
   // Shortcut handlers are subscribed once; they read the current layout here.
   const stateRef = useRef(state);
   stateRef.current = state;
+  /** The last Home or project screen, which the Chats tab brings back after Servers. */
+  const lastChatsSelection = useRef<Selection>({ kind: 'home' });
+  if (state.selection.kind === 'home' || state.selection.kind === 'project') {
+    lastChatsSelection.current = state.selection;
+  }
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [agents, setAgents] = useState<ChatAgent[]>([]);
@@ -445,10 +450,15 @@ export default function HomePage() {
         onOpenFolder={() => void openFolder()}
         onNewChat={newChatAtHome}
         onNewChatIn={newChatIn}
-        // Servers opens the remote panes straight away, as clicking Connections does.
+        // Servers opens the remote panes straight away, as clicking Connections
+        // does; Chats goes back to the last chat screen (Home if its project is gone).
         onSidebarTab={(tab) => setState((p) => {
           const switched = setSidebarTab(p, tab);
-          return tab === 'servers' ? select(switched, { kind: 'connections' }) : switched;
+          if (tab === 'servers') return select(switched, { kind: 'connections' });
+          if (p.selection.kind !== 'connections') return switched;
+          const last = lastChatsSelection.current;
+          const gone = last.kind === 'project' && !projects.some((x) => x.id === last.projectId);
+          return select(switched, gone ? { kind: 'home' } : last);
         })}
         onActivateChat={(projectId, chatId) => setState((p) => activateChat(
           select(p, { kind: 'project', projectId }), projectId, chatId,

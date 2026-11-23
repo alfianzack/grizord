@@ -328,6 +328,16 @@ describe('HomePage', () => {
     expect(sidebar().getByRole('button', { name: /show open connections/ })).toHaveAttribute('aria-current', 'page');
   });
 
+  it('Chats after Servers brings back the chat that was on screen', async () => {
+    await startChatInAlpha();
+    await userEvent.click(sidebar().getByRole('tab', { name: 'Servers' }));
+    await waitFor(() => expect(visiblePaneIds()).toEqual([]));
+
+    await userEvent.click(sidebar().getByRole('tab', { name: 'Chats' }));
+    await waitFor(() => expect(visiblePaneIds()).toEqual(['chat:1']));
+    expect(sidebar().getByRole('button', { name: TASK })).toHaveAttribute('aria-current', 'page');
+  });
+
   it('a rejected delivery shows the banner too, and closing the chat drops it', async () => {
     bridge.projects.deliverFirstMessage.mockRejectedValueOnce(new Error('gone'));
     await startChatInAlpha();

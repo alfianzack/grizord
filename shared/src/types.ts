@@ -72,6 +72,17 @@ export interface Session {
   origin: SessionOrigin;
 }
 
+/**
+ * One session row of a chat-view chat, with its stored events. A chat continued
+ * after a restart or Stop has several, root first.
+ */
+export interface ChatSegment {
+  session: Session;
+  events: GridAgentEvent[];
+  /** Set when this session resumed an earlier Claude Code session not started here. */
+  resumedFromSdk: string | null;
+}
+
 export interface QuestionOption {
   label: string;
   description: string;

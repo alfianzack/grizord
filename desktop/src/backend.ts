@@ -9,7 +9,7 @@
  */
 import type { Database } from 'better-sqlite3';
 import type {
-  Agent, NewAgent, GridAgentEvent, Session, SessionSummary,
+  Agent, ChatSegment, NewAgent, GridAgentEvent, Session, SessionSummary,
 } from '@grid-agent/shared';
 import { openDb } from '../../server/src/db/index.ts';
 import {
@@ -21,7 +21,8 @@ import { summariesWithPending } from '../../server/src/summaries.ts';
 import { Supervisor, type StartInput } from '../../server/src/supervisor.ts';
 import { Bus } from '../../server/src/bus.ts';
 import { realQuery } from '../../server/src/sdk.ts';
-import { ensureChatAgent } from '../../server/src/chat-agent.ts';
+import { ensureChatAgent, CHAT_AGENT_ID } from '../../server/src/chat-agent.ts';
+import { chatHistory } from '../../server/src/chat-history.ts';
 import type { QueryFn } from '../../server/src/sdk.ts';
 
 const ALLOWED_MODES = ['default', 'plan'];
@@ -89,6 +90,31 @@ export class Backend {
     if (!input?.agentId) throw new Error('agentId is required');
     if (!input?.prompt) throw new Error('prompt is required');
     return this.supervisor.start(input);
+  }
+
+  /**
+   * A chat-view message that needs a new session: the chat's first, or one
+   * continuing a chat whose session has ended (parentSessionId), or one
+   * continuing an earlier Claude Code session (resumeSdkSessionId). The cwd
+   * comes from main's project lookup, never from the renderer.
+   */
+  startChatSession(input: {
+    cwd: string; prompt: string; parentSessionId?: string; resumeSdkSessionId?: string;
+  }): Session {
+    if (!input?.cwd) throw new Error('cwd is required');
+    if (!input.prompt?.trim()) throw new Error('prompt is required');
+    return this.supervisor.start({
+      agentId: CHAT_AGENT_ID,
+      prompt: input.prompt,
+      cwd: input.cwd,
+      resumeOf: input.parentSessionId,
+      resumeSdkSessionId: input.resumeSdkSessionId,
+    });
+  }
+
+  chatHistory(sessionId: string): ChatSegment[] {
+    if (!getSession(this.db, sessionId)) throw new Error('not found');
+    return chatHistory(this.db, sessionId);
   }
 
   // ---- controls -----------------------------------------------------------

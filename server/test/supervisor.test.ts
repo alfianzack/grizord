@@ -7,6 +7,9 @@ import { Bus } from '../src/bus.ts';
 import { Supervisor } from '../src/supervisor.ts';
 import { makeFakeQueryFn, type FakeQuery } from './fake-query.ts';
 import type { NewAgent } from '@grid-agent/shared';
+import { listEvents } from '../src/db/events.ts';
+import { ensureChatAgent, CHAT_AGENT_ID } from '../src/chat-agent.ts';
+import { chainOf, chatHistory } from '../src/chat-history.ts';
 
 const agentInput: NewAgent = {
   name: 'test-fixer', description: null, cwd: '/proj/default', systemPrompt: null,
@@ -105,5 +108,55 @@ describe('Supervisor.recoverStaleSessions', () => {
     patchSession(db, finished.id, { state: 'done' });
     expect(sup.recoverStaleSessions()).toBe(0);
     expect(getSession(db, finished.id)!.state).toBe('done');
+  });
+});
+
+describe('chat sessions', () => {
+  beforeEach(() => { ensureChatAgent(db); });
+
+  it('resumeSdkSessionId passes resume through and records resumed_from first', () => {
+    const s = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'go on', cwd: '/p', resumeSdkSessionId: 'ext-1' });
+    expect(instances[0].options.resume).toBe('ext-1');
+    expect(s.origin).toBe('resumed');
+    const events = listEvents(db, s.id, 0);
+    expect(events[0]).toMatchObject({ type: 'state', payload: { subtype: 'resumed_from', sdkSessionId: 'ext-1' } });
+    expect(events[1]).toMatchObject({ type: 'user_message', payload: { text: 'go on' } });
+  });
+
+  it('refuses resumeSdkSessionId together with resumeOf', () => {
+    const parent = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'a', cwd: '/p' });
+    expect(() => sup.start({
+      agentId: CHAT_AGENT_ID, prompt: 'b', cwd: '/p', resumeOf: parent.id, resumeSdkSessionId: 'x',
+    })).toThrow(/only one of/);
+  });
+
+  it('continuing a chat whose parent never got an sdk id starts fresh and keeps the parent link', () => {
+    const parent = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'a', cwd: '/p' });
+    const child = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'b', cwd: '/p', resumeOf: parent.id });
+    expect(instances[1].options).not.toHaveProperty('resume');
+    expect(child.parentSessionId).toBe(parent.id);
+  });
+
+  it('a saved agent resuming such a parent still throws', () => {
+    const parent = sup.start({ agentId, prompt: 'a' });
+    expect(() => sup.start({ agentId, prompt: 'b', resumeOf: parent.id })).toThrow(/no sdk session id/);
+  });
+
+  it('chainOf walks parents root-first', () => {
+    const a = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'a', cwd: '/p' });
+    patchSession(db, a.id, { sdkSessionId: 'sdk-a' });
+    const b = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'b', cwd: '/p', resumeOf: a.id });
+    const c = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'c', cwd: '/p', resumeOf: b.id });
+    expect(chainOf(db, c.id).map((x) => x.id)).toEqual([a.id, b.id, c.id]);
+  });
+
+  it('chatHistory returns one segment per session with its events and resumedFromSdk', () => {
+    const a = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'a', cwd: '/p', resumeSdkSessionId: 'ext-9' });
+    const b = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'b', cwd: '/p', resumeOf: a.id });
+    const segs = chatHistory(db, b.id);
+    expect(segs.map((x) => x.session.id)).toEqual([a.id, b.id]);
+    expect(segs[0].resumedFromSdk).toBe('ext-9');
+    expect(segs[1].resumedFromSdk).toBeNull();
+    expect(segs[1].events.find((e) => e.type === 'user_message')?.payload.text).toBe('b');
   });
 });

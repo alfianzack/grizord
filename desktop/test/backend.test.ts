@@ -117,6 +117,26 @@ describe('Backend sessions', () => {
   });
 });
 
+describe('Backend chat sessions', () => {
+  it('starts a chat session on the built-in agent in the given folder', () => {
+    const s = backend.startChatSession({ cwd: '/proj/x', prompt: 'hello' });
+    expect(s.agentId).toBe('grid-agent-chat');
+    expect(s.cwd).toBe('/proj/x');
+    expect(instances[0].options.settingSources).toEqual(['user', 'project', 'local']);
+  });
+
+  it('refuses an empty prompt', () => {
+    expect(() => backend.startChatSession({ cwd: '/proj/x', prompt: '  ' })).toThrow(/prompt is required/);
+  });
+
+  it('continues a chat and returns its history as one chain', async () => {
+    const a = backend.startChatSession({ cwd: '/proj/x', prompt: 'one' });
+    await backend.stop(a.id);
+    const b = backend.startChatSession({ cwd: '/proj/x', prompt: 'two', parentSessionId: a.id });
+    expect(backend.chatHistory(b.id).map((seg) => seg.session.id)).toEqual([a.id, b.id]);
+  });
+});
+
 describe('Backend controls', () => {
   it('interrupt on an ended session throws session has already ended', async () => {
     const a = backend.createAgent(agentInput);

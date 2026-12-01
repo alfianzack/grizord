@@ -51,8 +51,11 @@ export function getAgent(db: Database, id: string): Agent | null {
   return row ? toAgent(row) : null;
 }
 
+/** The operator's saved agents. The built-in chat agent (chat-agent.ts) is not one of them. */
 export function listAgents(db: Database): Agent[] {
-  const rows = db.prepare('SELECT * FROM agent ORDER BY name').all() as Row[];
+  const rows = db.prepare(
+    "SELECT * FROM agent WHERE id <> 'grid-agent-chat' ORDER BY name",
+  ).all() as Row[];
   return rows.map(toAgent);
 }
 

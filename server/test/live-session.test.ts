@@ -7,6 +7,7 @@ import { listEvents } from '../src/db/events.ts';
 import { Bus } from '../src/bus.ts';
 import { LiveSession } from '../src/live-session.ts';
 import { makeFakeQueryFn, type FakeQuery } from './fake-query.ts';
+import { ensureChatAgent } from '../src/chat-agent.ts';
 import type { Agent, NewAgent } from '@grid-agent/shared';
 
 const agentInput: NewAgent = {
@@ -43,9 +44,33 @@ describe('LiveSession options', () => {
     expect(instances[0].options).not.toHaveProperty('allowedTools');
   });
 
-  it('sets settingSources to [], so on-disk allow rules cannot bypass canUseTool', () => {
+  it('saved agents keep settingSources [] so on-disk allow rules cannot bypass canUseTool', () => {
     live.start();
     expect(instances[0].options.settingSources).toEqual([]);
+  });
+
+  function startChatAgent(): FakeQuery {
+    const chatAgent = ensureChatAgent(db);
+    const id = createSession(db, {
+      agentId: chatAgent.id, prompt: 'hi', cwd: '/proj', parentSessionId: null, origin: 'new',
+    }).id;
+    const fake = makeFakeQueryFn();
+    new LiveSession({
+      db, bus, queryFn: fake.queryFn, sessionId: id, agent: chatAgent, prompt: 'hi', cwd: '/proj',
+    }).start();
+    return fake.instances[0];
+  }
+
+  it('the chat agent loads user, project and local settings', () => {
+    expect(startChatAgent().options.settingSources).toEqual(['user', 'project', 'local']);
+  });
+
+  it('the chat agent never sets allowedTools either', () => {
+    expect(startChatAgent().options).not.toHaveProperty('allowedTools');
+  });
+
+  it("omits model when the agent's model is empty", () => {
+    expect(startChatAgent().options).not.toHaveProperty('model');
   });
 
   it('passes disallowedTools, model, cwd, systemPrompt and permissionMode through', () => {

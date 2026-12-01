@@ -9,6 +9,7 @@ import { appendEvent } from './db/events.ts';
 import { patchSession, getSession } from './db/sessions.ts';
 import type { Bus } from './bus.ts';
 import type { QueryFn, QueryHandle } from './sdk.ts';
+import { isChatAgent } from './chat-agent.ts';
 
 export interface LiveSessionDeps {
   db: Database;
@@ -81,17 +82,19 @@ export class LiveSession {
     // the approve/deny feature. See the spec's Tool configuration rules.
     const options: Record<string, unknown> = {
       cwd,
-      model: agent.model,
-      // Isolation mode. Omitting settingSources makes the SDK load ~/.claude/settings.json,
-      // <cwd>/.claude/settings.json and .claude/settings.local.json, whose permissions.allow
-      // entries feed the SAME allow-rule tier as allowedTools: a bare entry there resolves the
-      // call before canUseTool is ever consulted, silently auto-approving that tool in every
-      // Grid Agent session. That voids the product's core value (see the spec's constraint 3), so
-      // filesystem settings are switched off entirely.
-      // Documented tradeoff: [] also stops CLAUDE.md files from loading ("Must include
-      // 'project' to load CLAUDE.md files"). Correct default here, because the spec ranks
-      // approve/deny above project context. A per-agent opt-in is deliberately not offered yet.
-      settingSources: [],
+      // Saved agents run in isolation mode. Omitting settingSources makes the SDK load
+      // ~/.claude/settings.json, <cwd>/.claude/settings.json and .claude/settings.local.json,
+      // whose permissions.allow entries feed the SAME allow-rule tier as allowedTools: a bare
+      // entry there resolves the call before canUseTool is ever consulted, silently
+      // auto-approving that tool. For a saved agent that voids the product's core value (see the
+      // 2026-09-17 spec's constraint 3), so filesystem settings are switched off entirely, which
+      // also stops CLAUDE.md from loading.
+      //
+      // The built-in chat agent is the one deliberate exception: chat view must behave like the
+      // terminal CLI, so it loads the user's and project's settings — CLAUDE.md, and the allow
+      // rules the operator already wrote (2026-12-01 spec, option c). Anything those rules do not
+      // cover still reaches canUseTool. Do not widen this to saved agents.
+      settingSources: isChatAgent(agent) ? ['user', 'project', 'local'] : [],
       permissionMode: agent.permissionMode,
       disallowedTools: agent.disallowedTools,
       includePartialMessages: true,
@@ -101,6 +104,8 @@ export class LiveSession {
         opts: { signal: AbortSignal },
       ) => this.#parkPermission(toolName, input, opts.signal),
     };
+    // Empty means the SDK's default model (the built-in chat agent).
+    if (agent.model) options.model = agent.model;
     if (agent.systemPrompt) options.systemPrompt = agent.systemPrompt;
     if (agent.maxTurns !== null) options.maxTurns = agent.maxTurns;
     if (resume) options.resume = resume;

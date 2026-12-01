@@ -3,6 +3,7 @@ import type { Database } from 'better-sqlite3';
 import { openDb } from '../src/db/index.ts';
 import { createAgent, listAgents, getAgent, updateAgent, deleteAgent } from '../src/db/agents.ts';
 import type { NewAgent } from '@grid-agent/shared';
+import { ensureChatAgent, CHAT_AGENT_ID, isChatAgent } from '../src/chat-agent.ts';
 
 const input: NewAgent = {
   name: 'test-fixer',
@@ -56,5 +57,19 @@ describe('agent repository', () => {
 
   it('returns null for an unknown id', () => {
     expect(getAgent(db, 'nope')).toBeNull();
+  });
+});
+
+describe('built-in chat agent', () => {
+  it('ensureChatAgent is idempotent and hidden from listAgents', () => {
+    const a = ensureChatAgent(db);
+    const b = ensureChatAgent(db);
+    expect(a.id).toBe(CHAT_AGENT_ID);
+    expect(b).toEqual(a);
+    expect(getAgent(db, CHAT_AGENT_ID)?.name).toBe('Claude (chat)');
+    expect(isChatAgent(a)).toBe(true);
+    createAgent(db, input);
+    expect(listAgents(db).map((x) => x.id)).not.toContain(CHAT_AGENT_ID);
+    expect(listAgents(db)).toHaveLength(1);
   });
 });

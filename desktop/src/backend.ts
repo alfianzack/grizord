@@ -21,6 +21,7 @@ import { summariesWithPending } from '../../server/src/summaries.ts';
 import { Supervisor, type StartInput } from '../../server/src/supervisor.ts';
 import { Bus } from '../../server/src/bus.ts';
 import { realQuery } from '../../server/src/sdk.ts';
+import { ensureChatAgent } from '../../server/src/chat-agent.ts';
 import type { QueryFn } from '../../server/src/sdk.ts';
 
 const ALLOWED_MODES = ['default', 'plan'];
@@ -36,6 +37,7 @@ export class Backend {
    */
   constructor(dbPath: string, queryFn: QueryFn = realQuery) {
     this.db = openDb(dbPath);
+    ensureChatAgent(this.db);
     this.bus = new Bus();
     this.supervisor = new Supervisor(this.db, this.bus, queryFn);
   }

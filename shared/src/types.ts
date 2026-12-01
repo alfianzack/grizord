@@ -12,6 +12,8 @@ export type PermissionMode = 'default' | 'plan';
 export type SessionOrigin = 'new' | 'resumed' | 'forked';
 
 export type GridAgentEventType =
+  /** What the operator typed: the first prompt and every follow-up. */
+  | 'user_message'
   | 'assistant_text'
   | 'tool_use'
   | 'tool_result'

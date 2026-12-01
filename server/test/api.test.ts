@@ -224,11 +224,13 @@ describe('sse routes', () => {
     await reader.cancel();
     expect(chunk).toContain('content_block_delta');
     // No id: line, so a reconnect's Last-Event-ID cursor cannot land on a delta.
-    expect(chunk).not.toContain('id:');
+    const deltaFrame = chunk.split(/\n\n/).find((f) => f.includes('content_block_delta'))!;
+    expect(deltaFrame).not.toContain('id:');
     const body = (await (await app.request(`/api/sessions/${id}`)).json()) as {
       events: Array<{ type: string }>;
     };
-    expect(body.events).toHaveLength(0);
+    // Only the recorded prompt; the delta is never stored.
+    expect(body.events.map((e) => e.type)).toEqual(['user_message']);
   });
 
   it('replays a session stream from the after cursor', async () => {
@@ -237,7 +239,8 @@ describe('sse routes', () => {
     instances[0].emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'one' }] } });
     instances[0].emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'two' }] } });
     await tick();
-    const res = await app.request(`/api/sessions/${id}/stream?after=1`);
+    // seq 1 is the recorded prompt, seq 2 is 'one'.
+    const res = await app.request(`/api/sessions/${id}/stream?after=2`);
     const reader = res.body!.getReader();
     const decoder = new TextDecoder();
     let chunk = '';

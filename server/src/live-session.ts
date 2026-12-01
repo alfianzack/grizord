@@ -107,6 +107,7 @@ export class LiveSession {
     if (fork) options.forkSession = true;
 
     this.#input.push(userMessage(prompt));
+    this.#record('user_message', { text: prompt });
     this.#handle = queryFn({ prompt: this.#input, options });
     void this.#consume();
   }
@@ -144,6 +145,7 @@ export class LiveSession {
   say(text: string): boolean {
     if (this.#finished) return false;
     this.#input.push(userMessage(text));
+    this.#record('user_message', { text });
     if (this.#state === 'awaiting_input') this.#setState('running');
     return true;
   }

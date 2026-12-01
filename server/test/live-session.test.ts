@@ -94,7 +94,7 @@ describe('LiveSession consume loop', () => {
     });
     await tick();
     const events = listEvents(db, sessionId, 0);
-    expect(events.map((e) => e.type)).toEqual(['assistant_text', 'tool_use']);
+    expect(events.map((e) => e.type)).toEqual(['user_message', 'assistant_text', 'tool_use']);
     expect(getSession(db, sessionId)!.currentActivity).toBe('Bash: npm test');
   });
 
@@ -145,7 +145,7 @@ describe('LiveSession partial messages', () => {
     expect(seen).toContain('stream_event');
     const rows = listEvents(db, sessionId, 0);
     expect(rows.map((e) => e.type)).not.toContain('stream_event');
-    expect(rows).toHaveLength(0);
+    expect(rows.filter((r) => r.type !== 'user_message')).toHaveLength(0);
   });
 
   it('gives a partial message no sequence number of its own', async () => {
@@ -215,5 +215,25 @@ describe('LiveSession controls', () => {
     expect(instances[0].interrupted).toBe(true);
     expect(getSession(db, sessionId)!.state).toBe('done');
     expect(getSession(db, sessionId)!.endedAt).not.toBeNull();
+  });
+});
+
+describe('LiveSession user messages', () => {
+  it('records the start prompt as a user_message event', () => {
+    live.start();
+    const first = listEvents(db, sessionId, 0)[0];
+    expect(first.type).toBe('user_message');
+    expect(first.payload).toEqual({ text: 'fix tests' });
+  });
+
+  it('records each accepted say as a user_message, and nothing for a refused one', async () => {
+    live.start();
+    expect(live.say('two')).toBe(true);
+    const texts = () => listEvents(db, sessionId, 0)
+      .filter((e) => e.type === 'user_message').map((e) => e.payload.text);
+    expect(texts()).toEqual(['fix tests', 'two']);
+    await live.stop();
+    expect(live.say('x')).toBe(false);
+    expect(texts()).toEqual(['fix tests', 'two']);
   });
 });

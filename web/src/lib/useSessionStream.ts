@@ -20,7 +20,7 @@ function deltaText(payload: Record<string, unknown>): string {
  * stream_event carries token deltas, is live-only, and its seq is meaningless —
  * so it is accumulated into liveText and never pushed into events.
  */
-export function useSessionStream(sessionId: string): {
+export function useSessionStream(sessionId: string | null): {
   events: GridAgentEvent[];
   liveText: string;
   connected: boolean;
@@ -34,6 +34,11 @@ export function useSessionStream(sessionId: string): {
     seen.current = new Set();
     setEvents([]);
     setLiveText('');
+    // A chat-view chat before its first message has no session to follow.
+    if (!sessionId) {
+      setConnected(false);
+      return;
+    }
 
     const bridge = getBridge();
     if (bridge) {

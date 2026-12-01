@@ -19,6 +19,12 @@ beforeEach(() => { vi.stubGlobal('EventSource', FakeEventSource); });
 afterEach(() => { vi.unstubAllGlobals(); FakeEventSource.last = null; });
 
 describe('useSessionStream', () => {
+  it('subscribes to nothing for a chat with no session yet', () => {
+    const { result } = renderHook(() => useSessionStream(null));
+    expect(FakeEventSource.last).toBeNull();
+    expect(result.current.events).toEqual([]);
+  });
+
   it('subscribes to the per-session stream', () => {
     renderHook(() => useSessionStream('s1'));
     expect(FakeEventSource.last!.url).toContain('/api/sessions/s1/stream');

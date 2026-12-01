@@ -24,6 +24,7 @@ import {
   type Chat, type ProjectUi, type Selection, type WorkspaceState,
 } from '@/lib/workspace';
 import { api as dataApi } from '@/lib/api';
+import { CHAT_VIEW_AGENT } from '@/lib/chat-view-agent';
 
 type Editor = NonNullable<GridAgentBridge['editor']>;
 type Shell = Awaited<ReturnType<GridAgentBridge['pty']['list']>>[number];
@@ -35,12 +36,6 @@ const EARLIER_STALE_MS = 60_000;
 const LIVE_POLL_MS = 5000;
 
 const EMPTY_PROJECT: ProjectUi = { chats: [], terminalIds: [], view: 'chat', activeChatId: null };
-
-/**
- * The chat-view agent, listed first in every agent picker. It is not a CLI:
- * picking it starts an Agent SDK session in the project instead of a terminal.
- */
-export const CHAT_VIEW_AGENT: ChatAgent = { id: 'claude-chat', label: 'Claude (chat)', installed: true };
 
 /** Where Home's prompt box keeps its busy flag and start error; projects use their id. */
 const HOME_KEY = 'home';

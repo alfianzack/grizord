@@ -11,7 +11,7 @@ const session = (id: string, startedAt: number): Session => ({
   endedAt: null, errorText: null, parentSessionId: null, origin: 'new',
 });
 const seg = (id: string, startedAt: number, events: GridAgentEvent[]): ChatSegment =>
-  ({ session: session(id, startedAt), events, resumedFromSdk: null });
+  ({ session: session(id, startedAt), events, resumedFromSdk: null, resumedUpTo: null });
 
 describe('buildChatItems', () => {
   it('orders earlier history, then segments, with a from pill and dividers', () => {

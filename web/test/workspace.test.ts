@@ -191,11 +191,10 @@ describe('chat-view chats', () => {
     expect(shellsOf(s, 'p')).toEqual(['chat:1']);
   });
 
-  it('setChatSession sets the session and clears the earlier id', () => {
+  it('setChatSession sets the session and keeps the earlier id it continues', () => {
     const s = addChat(initialWorkspace(), 'p', { ...sdk, resumeSdkSessionId: 'ext' });
     const next = setChatSession(s, 'sdk:1', 'sess-2');
-    expect(next.projects.p.chats[0]).toMatchObject({ sessionId: 'sess-2' });
-    expect(next.projects.p.chats[0].resumeSdkSessionId).toBeUndefined();
+    expect(next.projects.p.chats[0]).toMatchObject({ sessionId: 'sess-2', resumeSdkSessionId: 'ext' });
   });
 
   it('round-trips sdk chat fields through storage', () => {
@@ -224,6 +223,10 @@ describe('earlierInTerminal', () => {
 
   it('is false when the only terminal chat started after the session was last written', () => {
     expect(earlierInTerminal(earlierChat, [term('chat:1', 300)], new Set(['chat:1']), 200)).toBe(false);
+  });
+
+  it('is false once the chat has its own session', () => {
+    expect(earlierInTerminal({ ...earlierChat, sessionId: 's1' }, [term('chat:1', 100)], new Set(['chat:1']), 200)).toBe(false);
   });
 
   it('is false with no live terminal chat, and for a chat that is not resuming anything', () => {

@@ -15,7 +15,7 @@ function singleSelectReq(): PendingRequest {
       ],
       multiSelect: false,
     }],
-    since: 0, canAlwaysAllow: false,
+    since: 0, canAlwaysAllow: false, alwaysLabel: null,
   };
 }
 
@@ -31,7 +31,7 @@ function multiSelectReq(): PendingRequest {
       ],
       multiSelect: true,
     }],
-    since: 0, canAlwaysAllow: false,
+    since: 0, canAlwaysAllow: false, alwaysLabel: null,
   };
 }
 
@@ -39,7 +39,7 @@ function degenerateReq(over: Partial<PendingRequest> = {}): PendingRequest {
   return {
     requestId: 'req-3', kind: 'question', toolName: 'AskUserQuestion',
     input: { prompt: 'pick one', questions: 'not-an-array' },
-    questions: [], since: 0, canAlwaysAllow: false, ...over,
+    questions: [], since: 0, canAlwaysAllow: false, alwaysLabel: null, ...over,
   };
 }
 

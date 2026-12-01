@@ -23,7 +23,7 @@ const summary = (over: Partial<SessionSummary> = {}): SessionSummary => ({
   turns: 0, costUsd: 0, startedAt: 1, endedAt: null, origin: 'new', parentSessionId: null, pendingRequest: null, ...over,
 });
 const pending: PendingRequest = {
-  requestId: 'r', kind: 'permission', toolName: 'Bash', input: {}, questions: null, since: 0, canAlwaysAllow: false,
+  requestId: 'r', kind: 'permission', toolName: 'Bash', input: {}, questions: null, since: 0, canAlwaysAllow: false, alwaysLabel: null,
 };
 
 beforeEach(() => {
@@ -109,17 +109,27 @@ describe('useChatSession', () => {
       projectId: 'p', chat: chat({ resumeSdkSessionId: 'gone' }), summary: null, onSession: vi.fn(),
     }));
     await waitFor(() => expect(result.current.historyMissing).toBe(true));
-    expect(api.earlierHistory).toHaveBeenCalledWith('p', 'gone');
+    expect(api.earlierHistory).toHaveBeenCalledWith('p', 'gone', null);
+  });
+
+  it('draws an earlier session only up to where the chat resumed it, once its own history is in', async () => {
+    api.chatHistory.mockResolvedValue([{ session: summary() as never, events: [], resumedFromSdk: 'ext', resumedUpTo: 'u-7' }]);
+    api.earlierHistory.mockResolvedValue([{ seq: 1, ts: 0, type: 'user_message', payload: { text: 'old' } }]);
+    renderHook(() => useChatSession({
+      projectId: 'p', chat: chat({ sessionId: 's1', resumeSdkSessionId: 'ext' }), summary: summary(), onSession: vi.fn(),
+    }));
+    await waitFor(() => expect(api.earlierHistory).toHaveBeenCalled());
+    expect(api.earlierHistory.mock.calls).toEqual([['p', 'ext', 'u-7']]);
   });
 
   it('loads earlier history for a chat whose first session resumed one', async () => {
-    api.chatHistory.mockResolvedValue([{ session: summary() as never, events: [], resumedFromSdk: 'ext' }]);
+    api.chatHistory.mockResolvedValue([{ session: summary() as never, events: [], resumedFromSdk: 'ext', resumedUpTo: null }]);
     api.earlierHistory.mockResolvedValue([{ seq: 1, ts: 0, type: 'user_message', payload: { text: 'old' } }]);
     const { result } = renderHook(() => useChatSession({
       projectId: 'p', chat: chat({ sessionId: 's1' }), summary: summary(), onSession: vi.fn(),
     }));
     await waitFor(() => expect(result.current.items.some((i) => i.kind === 'user')).toBe(true));
-    expect(api.earlierHistory).toHaveBeenCalledWith('p', 'ext');
+    expect(api.earlierHistory).toHaveBeenCalledWith('p', 'ext', null);
   });
 
   it('stop interrupts the session', async () => {

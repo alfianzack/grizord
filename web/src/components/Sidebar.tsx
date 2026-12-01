@@ -273,7 +273,9 @@ export function Sidebar(p: SidebarProps) {
                     const chats = (ui?.chats ?? []).filter((c) => !q || c.title.toLowerCase().includes(q));
                     // An earlier session already open as a chat is listed once, as the chat.
                     const openSessions = new Set((ui?.chats ?? []).map((c) => c.sessionId).filter(Boolean));
+                    const resuming = new Set((ui?.chats ?? []).map((c) => c.resumeSdkSessionId).filter(Boolean));
                     const older = (p.earlier[proj.id] ?? [])
+                      .filter((c) => !resuming.has(c.sdkSessionId))
                       .filter((c) => !c.gridSessionId || !openSessions.has(c.gridSessionId))
                       .filter((c) => !q || c.title.toLowerCase().includes(q));
                     if (q && chats.length === 0 && older.length === 0) return null;

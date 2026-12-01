@@ -42,27 +42,42 @@ export function useChatSession({ projectId, chat, summary, onSession }: {
   // The external session whose history comes first: one this chat is about to
   // resume, or one its first session resumed.
   const earlierId = chat.resumeSdkSessionId ?? segments[0]?.resumedFromSdk ?? null;
+  /** The session whose history `segments` holds, so a stale one is never read as current. */
+  const [segmentsFor, setSegmentsFor] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     if (!sessionId) {
       setSegments([]);
+      setSegmentsFor(null);
       return;
     }
     api.chatHistory(sessionId)
-      .then((segs) => { if (!cancelled) setSegments(segs); })
+      .then((segs) => {
+        if (cancelled) return;
+        setSegments(segs);
+        setSegmentsFor(sessionId);
+      })
       .catch((e: unknown) => { if (!cancelled) setError(messageOf(e)); });
     return () => { cancelled = true; };
   }, [sessionId]);
 
+  // Resuming keeps the same Claude Code session, so its file also holds this
+  // chat's own turns: draw it only up to where the chat picked it up. Wait for
+  // the chat's own history first, so that cut-off is known.
+  const historyReady = !sessionId || segmentsFor === sessionId;
+  const upTo = historyReady ? segments[0]?.resumedUpTo ?? null : null;
+
   useEffect(() => {
     let cancelled = false;
-    setHistoryMissing(false);
     if (!earlierId) {
       setEarlier(null);
+      setHistoryMissing(false);
       return;
     }
-    api.earlierHistory(projectId, earlierId)
+    // Keep what is on screen until the right history arrives: no flicker.
+    if (!historyReady) return;
+    api.earlierHistory(projectId, earlierId, upTo)
       .then((evs) => {
         if (cancelled) return;
         setEarlier(evs);
@@ -70,7 +85,7 @@ export function useChatSession({ projectId, chat, summary, onSession }: {
       })
       .catch(() => { if (!cancelled) setHistoryMissing(true); });
     return () => { cancelled = true; };
-  }, [projectId, earlierId]);
+  }, [projectId, earlierId, upTo, historyReady]);
 
   const mine = summary && summary.id === sessionId ? summary : null;
   const live = !!mine && mine.endedAt === null;

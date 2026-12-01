@@ -7,7 +7,7 @@ import type { PendingRequest } from '@grid-agent/shared';
 const req: PendingRequest = {
   requestId: 'req-7', kind: 'permission', toolName: 'Bash',
   input: { command: 'rm -rf build/', description: 'Remove stale artifacts' },
-  questions: null, since: 0, canAlwaysAllow: false,
+  questions: null, since: 0, canAlwaysAllow: false, alwaysLabel: null,
 };
 
 describe('PermissionCard', () => {
@@ -26,7 +26,7 @@ describe('PermissionCard', () => {
     const nonStringReq: PendingRequest = {
       requestId: 'req-8', kind: 'permission', toolName: 'Bash',
       input: { command: ['git', 'push', '--force'], retries: 3 },
-      questions: null, since: 0, canAlwaysAllow: false,
+      questions: null, since: 0, canAlwaysAllow: false, alwaysLabel: null,
     };
     render(<PermissionCard request={nonStringReq} onDecide={vi.fn()} />);
     expect(screen.getByText(/git.*push.*--force/)).toBeInTheDocument();

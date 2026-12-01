@@ -6,7 +6,7 @@ import type { ChatItem } from '@/lib/chat-items';
 
 const perm = (over: Partial<PendingRequest> = {}): PendingRequest => ({
   requestId: 'r1', kind: 'permission', toolName: 'Bash', input: { command: 'npm test' },
-  questions: null, since: 0, canAlwaysAllow: true, ...over,
+  questions: null, since: 0, canAlwaysAllow: true, alwaysLabel: 'Allow always', ...over,
 });
 
 function show(items: ChatItem[], extra: Partial<Parameters<typeof ChatTranscript>[0]> = {}) {
@@ -32,7 +32,7 @@ describe('ChatTranscript', () => {
   });
 
   it('hides Allow always when the SDK offered no rule', () => {
-    show([], { pending: perm({ canAlwaysAllow: false }) });
+    show([], { pending: perm({ canAlwaysAllow: false, alwaysLabel: null }) });
     expect(screen.getByRole('button', { name: 'Allow' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Allow always' })).toBeNull();
   });
@@ -43,6 +43,12 @@ describe('ChatTranscript', () => {
     expect(onDecide).toHaveBeenCalledWith('r1', 'allow', undefined, true);
     fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
     expect(onDecide).toHaveBeenLastCalledWith('r1', 'deny', undefined, false);
+  });
+
+  it('names the button for what it does when it allows every edit this session', () => {
+    show([], { pending: perm({ alwaysLabel: 'Allow all edits this session' }) });
+    expect(screen.getByRole('button', { name: 'Allow all edits this session' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Allow always' })).toBeNull();
   });
 
   it('caps a huge tool result at 20 000 characters', () => {

@@ -29,7 +29,7 @@ describe('SessionCard', () => {
           state: 'awaiting_permission',
           pendingRequest: {
             requestId: 'r1', kind: 'permission', toolName: 'Bash',
-            input: { command: 'rm -rf build/' }, questions: null, since: 0, canAlwaysAllow: false,
+            input: { command: 'rm -rf build/' }, questions: null, since: 0, canAlwaysAllow: false, alwaysLabel: null,
           },
         })}
         onDecide={vi.fn()}
@@ -51,7 +51,7 @@ describe('SessionCard', () => {
               question: 'Which runner?', header: 'Runner',
               options: [{ label: 'vitest', description: 'fast' }], multiSelect: false,
             }],
-            since: 0, canAlwaysAllow: false,
+            since: 0, canAlwaysAllow: false, alwaysLabel: null,
           },
         })}
         onDecide={vi.fn()}
@@ -78,7 +78,7 @@ describe('SessionCard', () => {
       state: 'awaiting_permission',
       pendingRequest: {
         requestId, kind: 'permission', toolName: 'Bash',
-        input: { command }, questions: null, since: 0, canAlwaysAllow: false,
+        input: { command }, questions: null, since: 0, canAlwaysAllow: false, alwaysLabel: null,
       },
     });
     const onDecide = vi.fn();
@@ -111,7 +111,7 @@ describe('SessionCard', () => {
           question: 'Which runner?', header: 'Runner',
           options: [{ label: 'vitest', description: 'fast' }], multiSelect: false,
         }],
-        since: 0, canAlwaysAllow: false,
+        since: 0, canAlwaysAllow: false, alwaysLabel: null,
       },
     });
     const onAnswer = vi.fn();
@@ -137,7 +137,7 @@ describe('SessionCard', () => {
       state: 'awaiting_permission',
       pendingRequest: {
         requestId: 'r1', kind: 'permission', toolName: 'Bash',
-        input: { command: 'rm -rf build/' }, questions: null, since: 0, canAlwaysAllow: false,
+        input: { command: 'rm -rf build/' }, questions: null, since: 0, canAlwaysAllow: false, alwaysLabel: null,
       },
     });
 

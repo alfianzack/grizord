@@ -58,6 +58,13 @@ const components: Components = {
   a: ({ href, children }) => (
     <span title={href} className="underline decoration-[var(--color-muted)] underline-offset-2">{children}</span>
   ),
+  // Images are never fetched: a reply could carry a URL built to send data
+  // somewhere the moment it renders. The alt text stands in, the URL on hover.
+  img: ({ alt, src }) => (
+    <span title={typeof src === 'string' ? src : undefined} className="text-[var(--color-muted)]">
+      [image{alt ? `: ${alt}` : ''}]
+    </span>
+  ),
   h1: ({ children }) => <h1 className="mb-2 mt-4 text-xl font-semibold">{children}</h1>,
   h2: ({ children }) => <h2 className="mb-2 mt-4 text-lg font-semibold">{children}</h2>,
   h3: ({ children }) => <h3 className="mb-1 mt-3 font-semibold">{children}</h3>,

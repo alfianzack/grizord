@@ -175,7 +175,8 @@ export function renameChat(s: WorkspaceState, chatId: string, title: string): Wo
 export function earlierInTerminal(
   chat: Chat, projectChats: Chat[], liveIds: Set<string>, lastModified: number | undefined,
 ): boolean {
-  if (!chat.resumeSdkSessionId) return false;
+  // Once the chat has its own session it is the one writing; nothing to warn about.
+  if (!chat.resumeSdkSessionId || chat.sessionId) return false;
   const written = lastModified ?? Number.POSITIVE_INFINITY;
   return projectChats.some((c) => isShell(c) && liveIds.has(c.id) && (c.startedAt ?? 0) <= written);
 }
@@ -185,11 +186,9 @@ export function setChatSession(s: WorkspaceState, chatId: string, sessionId: str
   return mapProjects(s, (p) => (p.chats.some((c) => c.id === chatId)
     ? {
       ...p,
-      chats: p.chats.map((c) => {
-        if (c.id !== chatId) return c;
-        const { resumeSdkSessionId: _gone, ...rest } = c;
-        return { ...rest, sessionId };
-      }),
+      // resumeSdkSessionId stays: it keeps the earlier history in place while the
+      // chat's own history reloads, and keeps that session out of Earlier chats.
+      chats: p.chats.map((c) => (c.id === chatId ? { ...c, sessionId } : c)),
     }
     : p));
 }

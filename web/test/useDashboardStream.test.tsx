@@ -62,7 +62,7 @@ describe('useDashboardStream', () => {
   it('seeds from the enriched sessions list so a parked session has its buttons on load', async () => {
     const pendingRequest: SessionSummary['pendingRequest'] = {
       requestId: 'req-1', kind: 'permission', toolName: 'Bash',
-      input: { command: 'ls' }, questions: null, since: 0, canAlwaysAllow: false,
+      input: { command: 'ls' }, questions: null, since: 0, canAlwaysAllow: false, alwaysLabel: null,
     };
     listSessions.mockResolvedValue([
       summary({ id: 'parked', state: 'awaiting_permission', pendingRequest }),

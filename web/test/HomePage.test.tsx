@@ -359,6 +359,14 @@ describe('HomePage', () => {
     expect(bridge.data.call).toHaveBeenCalledWith('earlierHistory', 'p1', 'ext-1');
     expect(screen.getByText(/Started in the terminal/)).toBeInTheDocument();
     expect(sidebar().getByRole('button', { name: 'Settings menu rework' })).toBeInTheDocument();
+
+    // Opening it again goes back to the same chat rather than adding a second one.
+    const row = () => sidebar().queryByRole('button', { name: /Settings menu rework.*terminal/ });
+    const toggle = sidebar().queryByRole('button', { name: /Earlier chats/ });
+    if (!row() && toggle) await userEvent.click(toggle);
+    const again = row();
+    if (again) await userEvent.click(again);
+    expect(sidebar().getAllByRole('button', { name: 'Settings menu rework' })).toHaveLength(1);
   });
 
   it('lists Claude (chat) first and selected, and the CLI agents as terminal', async () => {

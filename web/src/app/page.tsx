@@ -492,6 +492,13 @@ export default function HomePage() {
    * history, and the first message resumes it.
    */
   function openEarlier(projectId: string, e: EarlierChat) {
+    // Already open as a chat: go to it rather than open a second writer.
+    const existing = (state.projects[projectId]?.chats ?? []).find((c) =>
+      c.resumeSdkSessionId === e.sdkSessionId || (!!e.gridSessionId && c.sessionId === e.gridSessionId));
+    if (existing) {
+      setState((prev) => activateChat(select(prev, { kind: 'project', projectId }), projectId, existing.id));
+      return;
+    }
     setState((prev) => listed(addChat(select(prev, { kind: 'project', projectId }), projectId, {
       id: `sdk:${crypto.randomUUID()}`,
       agentId: CHAT_VIEW_AGENT.id,

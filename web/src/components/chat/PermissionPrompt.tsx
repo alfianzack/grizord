@@ -37,7 +37,7 @@ export function PermissionPrompt({ request, busy, onDecide }: {
             onClick={() => onDecide(request.requestId, 'allow', undefined, true)}
             className={`${btn} border-[var(--color-border)]`}
           >
-            Allow always
+            {request.alwaysLabel ?? 'Allow always'}
           </button>
         )}
         <button

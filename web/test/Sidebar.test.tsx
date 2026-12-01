@@ -238,6 +238,13 @@ describe('Earlier chats', () => {
     expect(screen.getByRole('button', { name: /Earlier chats \(1\)/ })).toBeInTheDocument();
   });
 
+  it('hides a session an open chat is resuming, even before the list knows', () => {
+    const state = stateWithChats();
+    state.projects.p1.chats.push({ id: 'sdk:2', agentId: 'claude-chat', agentLabel: 'Claude', title: 'Resumed', kind: 'sdk', sessionId: 's9', resumeSdkSessionId: 'x' });
+    setup({ state, earlier: { p1: [...earlier(1), ...earlier(1, { sdkSessionId: 'x', title: 'Being resumed' })] } });
+    expect(screen.getByRole('button', { name: /Earlier chats \(1\)/ })).toBeInTheDocument();
+  });
+
   it('search matches earlier titles and shows them', () => {
     setup({ earlier: { p1: earlier(3) } });
     fireEvent.change(screen.getByRole('textbox', { name: 'search chats' }), { target: { value: 'chat 2' } });

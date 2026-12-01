@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import type { ChatAgent, Project } from '@grid-agent/shared';
+import type { ChatAgent, EarlierChat, Project } from '@grid-agent/shared';
 import { useDashboardStream } from '@/lib/useDashboardStream';
 import { getBridge, isDesktop, type GridAgentBridge } from '@/lib/bridge';
 import { TerminalsTab } from '@/components/TerminalsTab';
@@ -20,13 +20,16 @@ import {
   initialWorkspace, loadWorkspace, saveWorkspace, select, setView, showNewChat, addChat,
   activateChat, renameChat, removeChat, addProjectTerminal, addHomeTerminal, removeTerminal,
   toggleExpanded, dropProject, shellsOf, reconcileShells, setSidebarTab, titleFromMessage,
-  setChatSession, chatKind,
+  setChatSession, chatKind, earlierInTerminal,
   type Chat, type ProjectUi, type Selection, type WorkspaceState,
 } from '@/lib/workspace';
 import { api as dataApi } from '@/lib/api';
 
 type Editor = NonNullable<GridAgentBridge['editor']>;
 type Shell = Awaited<ReturnType<GridAgentBridge['pty']['list']>>[number];
+
+/** A project's Earlier chats list is re-read when it is unfolded again after this long. */
+const EARLIER_STALE_MS = 60_000;
 
 /** How often the sidebar's chat dots are re-read while any chat exists. */
 const LIVE_POLL_MS = 5000;
@@ -105,6 +108,10 @@ export default function HomePage() {
   /** Home's folder choice; null falls back to the first project. */
   const [homeProjectId, setHomeProjectId] = useState<string | null>(null);
   const [homeView, setHomeView] = useState<'chat' | 'terminal'>('chat');
+  /** Earlier Claude Code sessions per project, with when each list was read. */
+  const [earlier, setEarlier] = useState<Record<string, EarlierChat[] | undefined>>({});
+  const earlierReadAt = useRef<Record<string, number>>({});
+  const loadingEarlier = useRef(new Set<string>());
   /** First messages main could not hand to their chat's CLI, by chat id. */
   const [undelivered, setUndelivered] = useState<Record<string, Undelivered>>({});
   /** Chats whose Send now is in flight. A ref, so a double click sees the first. */
@@ -461,6 +468,55 @@ export default function HomePage() {
     setState((prev) => select(prev, { kind: 'home' }));
   }
 
+  const loadEarlier = useCallback((projectId: string) => {
+    if (loadingEarlier.current.has(projectId)) return;
+    loadingEarlier.current.add(projectId);
+    void dataApi.listEarlierChats(projectId)
+      .then((list) => {
+        earlierReadAt.current[projectId] = Date.now();
+        setEarlier((m) => ({ ...m, [projectId]: list }));
+      })
+      // A folder Claude Code never ran in, or the SDK failing: no list, no error.
+      .catch(() => setEarlier((m) => ({ ...m, [projectId]: [] })))
+      .finally(() => { loadingEarlier.current.delete(projectId); });
+  }, []);
+
+  /** Unfolding a project again after a while re-reads its earlier chats. */
+  function toggleProject(projectId: string) {
+    const opening = !state.expanded.includes(projectId);
+    const readAt = earlierReadAt.current[projectId];
+    if (opening && readAt !== undefined && Date.now() - readAt > EARLIER_STALE_MS) {
+      setEarlier(({ [projectId]: _, ...rest }) => rest);
+    }
+    setState((p) => toggleExpanded(p, projectId));
+  }
+
+  /**
+   * An earlier session opened from the sidebar becomes a chat-view chat: one
+   * Grid Agent already continued opens on that session; any other opens on its
+   * history, and the first message resumes it.
+   */
+  function openEarlier(projectId: string, e: EarlierChat) {
+    setState((prev) => listed(addChat(select(prev, { kind: 'project', projectId }), projectId, {
+      id: `sdk:${crypto.randomUUID()}`,
+      agentId: CHAT_VIEW_AGENT.id,
+      agentLabel: 'Claude',
+      kind: 'sdk',
+      sessionId: e.gridSessionId,
+      ...(e.gridSessionId ? {} : { resumeSdkSessionId: e.sdkSessionId }),
+      earlierSource: e.source,
+      startedAt: Date.now(),
+      title: titleFromMessage(e.title) ?? 'Earlier chat',
+    }), projectId));
+  }
+
+  /** "Go to terminal": the project's live terminal chat, most recent first. */
+  function goToTerminal(projectId: string) {
+    const chats = state.projects[projectId]?.chats ?? [];
+    const term = [...chats].reverse().find((c) => chatKind(c) === 'terminal' && liveChatIds.has(c.id));
+    if (term) setState((p) => activateChat(p, projectId, term.id));
+  }
+
   /** A project's hover "+": opens an empty chat-view chat there at once, no task asked. */
   function newChatIn(projectId: string) {
     clearStartError(projectId);
@@ -510,7 +566,10 @@ export default function HomePage() {
         ) : null}
         liveChatIds={shownLiveIds}
         onSelect={selectFromSidebar}
-        onToggle={(id) => setState((p) => toggleExpanded(p, id))}
+        onToggle={toggleProject}
+        earlier={earlier}
+        onLoadEarlier={loadEarlier}
+        onOpenEarlier={openEarlier}
         onOpenFolder={() => void openFolder()}
         onNewChat={newChatAtHome}
         onNewChatIn={newChatIn}
@@ -609,8 +668,13 @@ export default function HomePage() {
             agents={pickerAgents}
             summaries={summaries}
             onChatSession={(chatId, sessionId) => setState((p) => setChatSession(p, chatId, sessionId))}
-            inTerminal={() => false}
-            onGoToTerminal={() => {}}
+            inTerminal={(chat) => earlierInTerminal(
+              chat,
+              state.projects[project.id]?.chats ?? [],
+              liveChatIds,
+              earlier[project.id]?.find((e) => e.sdkSessionId === chat.resumeSdkSessionId)?.lastModified,
+            )}
+            onGoToTerminal={() => goToTerminal(project.id)}
             starting={starting[project.id] ?? false}
             startError={startErrors[project.id] ?? null}
             settings={settings}

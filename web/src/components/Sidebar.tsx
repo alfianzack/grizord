@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Project } from '@grid-agent/shared';
+import type { EarlierChat, Project } from '@grid-agent/shared';
+import { relativeAge } from '@/lib/format';
 import { sidebarTabOf, type Chat, type Selection, type SidebarTab, type WorkspaceState } from '@/lib/workspace';
 import { Logo } from './Logo';
 import { Segmented } from './Segmented';
@@ -27,6 +28,73 @@ export interface SidebarProps {
   onCloseChat(chatId: string): void;
   onRemoveProject(projectId: string): void;
   onSidebarTab(tab: SidebarTab): void;
+  /** Earlier Claude Code sessions per project id; undefined until loaded. */
+  earlier: Record<string, EarlierChat[] | undefined>;
+  /** Asked once per open project that has no list yet. */
+  onLoadEarlier(projectId: string): void;
+  onOpenEarlier(projectId: string, chat: EarlierChat): void;
+}
+
+const EARLIER_SHOWN = 5;
+const SOURCE_TAG = { terminal: 'terminal', vscode: 'VS Code' } as const;
+
+/** A project's "Earlier chats": collapsed by default, five rows, then Show more. */
+function EarlierChats({ chats, forceOpen, onOpen }: {
+  chats: EarlierChat[];
+  /** A search with matches here shows them without a click. */
+  forceOpen: boolean;
+  onOpen: (chat: EarlierChat) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
+  if (chats.length === 0) return null;
+  const shown = open || forceOpen;
+  const rows = all || forceOpen ? chats : chats.slice(0, EARLIER_SHOWN);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={`${row} w-full pl-5 text-left text-xs text-[var(--color-muted)]`}
+      >
+        <span aria-hidden className="w-3">{shown ? '▾' : '▸'}</span>
+        Earlier chats ({chats.length})
+      </button>
+      {shown && (
+        <ul>
+          {rows.map((c) => (
+            <li key={c.sdkSessionId}>
+              <button
+                type="button"
+                onClick={() => onOpen(c)}
+                title={c.title}
+                className={`${row} w-full pl-8 text-left text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]`}
+              >
+                <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                {c.source && (
+                  <span className="shrink-0 rounded border border-[var(--color-border)] px-1 text-[10px]">
+                    {SOURCE_TAG[c.source]}
+                  </span>
+                )}
+                <span className="shrink-0 text-[10px] opacity-70">{relativeAge(c.lastModified)}</span>
+              </button>
+            </li>
+          ))}
+          {!all && !forceOpen && chats.length > EARLIER_SHOWN && (
+            <li>
+              <button
+                type="button"
+                onClick={() => setAll(true)}
+                className={`${row} w-full pl-8 text-left text-xs text-[var(--color-muted)]`}
+              >
+                Show {chats.length - EARLIER_SHOWN} more…
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+    </li>
+  );
 }
 
 const row = 'flex items-center gap-1 rounded-md px-2 py-1 text-sm hover:bg-[var(--color-panel)]';
@@ -138,6 +206,15 @@ export function Sidebar(p: SidebarProps) {
   const tab = sidebarTabOf(p.state);
   const q = query.trim().toLowerCase();
 
+  // Each open project's earlier sessions are fetched once, when first unfolded.
+  const { earlier, onLoadEarlier, desktop, projects, state } = p;
+  useEffect(() => {
+    if (!desktop) return;
+    for (const proj of projects) {
+      if (state.expanded.includes(proj.id) && earlier[proj.id] === undefined) onLoadEarlier(proj.id);
+    }
+  }, [desktop, projects, state.expanded, earlier, onLoadEarlier]);
+
   const agentsRow = (
     <button
       type="button"
@@ -194,7 +271,12 @@ export function Sidebar(p: SidebarProps) {
                   {p.projects.map((proj) => {
                     const ui = p.state.projects[proj.id];
                     const chats = (ui?.chats ?? []).filter((c) => !q || c.title.toLowerCase().includes(q));
-                    if (q && chats.length === 0) return null;
+                    // An earlier session already open as a chat is listed once, as the chat.
+                    const openSessions = new Set((ui?.chats ?? []).map((c) => c.sessionId).filter(Boolean));
+                    const older = (p.earlier[proj.id] ?? [])
+                      .filter((c) => !c.gridSessionId || !openSessions.has(c.gridSessionId))
+                      .filter((c) => !q || c.title.toLowerCase().includes(q));
+                    if (q && chats.length === 0 && older.length === 0) return null;
                     // A search reveals its matches even inside collapsed groups.
                     const open = q ? true : p.state.expanded.includes(proj.id);
                     const projectSelected = sel.kind === 'project' && sel.projectId === proj.id;
@@ -246,6 +328,11 @@ export function Sidebar(p: SidebarProps) {
                                 onClose={() => p.onCloseChat(chat.id)}
                               />
                             ))}
+                            <EarlierChats
+                              chats={older}
+                              forceOpen={!!q && older.length > 0}
+                              onOpen={(c) => p.onOpenEarlier(proj.id, c)}
+                            />
                           </ul>
                         )}
                       </li>

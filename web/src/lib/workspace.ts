@@ -166,6 +166,20 @@ export function renameChat(s: WorkspaceState, chatId: string, title: string): Wo
     : p));
 }
 
+/**
+ * Whether the earlier session an sdk chat would resume may still be open in one
+ * of the project's terminal chats. Claude Code does not say which session a
+ * terminal is running, so this is a guess that errs towards the warning: any
+ * live terminal chat opened before the session was last written counts.
+ */
+export function earlierInTerminal(
+  chat: Chat, projectChats: Chat[], liveIds: Set<string>, lastModified: number | undefined,
+): boolean {
+  if (!chat.resumeSdkSessionId) return false;
+  const written = lastModified ?? Number.POSITIVE_INFINITY;
+  return projectChats.some((c) => isShell(c) && liveIds.has(c.id) && (c.startedAt ?? 0) <= written);
+}
+
 /** An sdk chat got (another) session: a first send, or a continuation. */
 export function setChatSession(s: WorkspaceState, chatId: string, sessionId: string): WorkspaceState {
   return mapProjects(s, (p) => (p.chats.some((c) => c.id === chatId)

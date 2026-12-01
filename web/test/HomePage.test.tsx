@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Project, SessionSummary } from '@grid-agent/shared';
@@ -94,7 +94,7 @@ const bridge = {
     createTerminal: vi.fn(async () => ({ terminalId: 'term:p1', cwd: 'C:/work/alpha' })),
   },
   data: {
-    call: vi.fn(async (op: string, ..._args: unknown[]) => {
+    call: vi.fn(async (op: string, ..._args: unknown[]): Promise<{ ok: boolean; value: unknown }> => {
       if (op === 'startChatSession') return { ok: true, value: { id: 's1' } };
       if (op === 'chatHistory' || op === 'earlierHistory' || op === 'listEarlierChats') return { ok: true, value: [] };
       return { ok: true, value: undefined };
@@ -335,6 +335,30 @@ describe('HomePage', () => {
     expect(bridge.projects.startChat).not.toHaveBeenCalled();
     expect(bridge.data.call).not.toHaveBeenCalledWith('startChatSession', expect.anything(), expect.anything());
     expect(sidebar().getByRole('button', { name: 'Claude · Chat 1' })).toBeInTheDocument();
+  });
+
+  it('opens an earlier Claude Code chat from the sidebar in chat view, with its history', async () => {
+    mainProjects = [alpha];
+    localStorage.setItem('grid-agent.workspace.v1', JSON.stringify({
+      selection: { kind: 'home' }, projects: {}, homeTerminalIds: [], expanded: ['p1'],
+    }));
+    const original = bridge.data.call.getMockImplementation()!;
+    onTestFinished(() => { bridge.data.call.mockImplementation(original); });
+    bridge.data.call.mockImplementation(async (op: string) => {
+      if (op === 'listEarlierChats') {
+        return { ok: true, value: [{ sdkSessionId: 'ext-1', title: 'Settings menu rework', lastModified: Date.now(), createdAt: null, source: 'terminal', gridSessionId: null }] };
+      }
+      if (op === 'earlierHistory') return { ok: true, value: [{ seq: 1, ts: 0, type: 'user_message', payload: { text: 'move the theme picker' } }] };
+      return { ok: true, value: [] };
+    });
+    render(<HomePage />);
+    await userEvent.click(await sidebar().findByRole('button', { name: /Earlier chats \(1\)/ }));
+    await userEvent.click(sidebar().getByRole('button', { name: /Settings menu rework/ }));
+
+    expect(await screen.findByText('move the theme picker')).toBeInTheDocument();
+    expect(bridge.data.call).toHaveBeenCalledWith('earlierHistory', 'p1', 'ext-1');
+    expect(screen.getByText(/Started in the terminal/)).toBeInTheDocument();
+    expect(sidebar().getByRole('button', { name: 'Settings menu rework' })).toBeInTheDocument();
   });
 
   it('lists Claude (chat) first and selected, and the CLI agents as terminal', async () => {

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
-import type { Project } from '@grid-agent/shared';
+import type { EarlierChat, Project } from '@grid-agent/shared';
 import { Sidebar } from '@/components/Sidebar';
 import { initialWorkspace, type WorkspaceState } from '@/lib/workspace';
 
@@ -32,6 +32,7 @@ function setup(over: Partial<React.ComponentProps<typeof Sidebar>> = {}) {
     onSelect: vi.fn(), onToggle: vi.fn(), onOpenFolder: vi.fn(), onNewChat: vi.fn(), onNewChatIn: vi.fn(),
     onSidebarTab: vi.fn(),
     onActivateChat: vi.fn(), onRenameChat: vi.fn(), onCloseChat: vi.fn(), onRemoveProject: vi.fn(),
+    onLoadEarlier: vi.fn(), onOpenEarlier: vi.fn(),
   };
   render(
     <Sidebar
@@ -40,6 +41,7 @@ function setup(over: Partial<React.ComponentProps<typeof Sidebar>> = {}) {
       desktop
       connections={<div>connections-slot</div>}
       liveChatIds={new Set(['c1'])}
+      earlier={{}}
       {...handlers}
       {...over}
     />,
@@ -194,5 +196,60 @@ describe('Sidebar', () => {
     expect(screen.queryByRole('tab')).toBeNull();
     expect(screen.queryByText('connections-slot')).toBeNull();
     expect(screen.queryByRole('button', { name: /open folder/i })).toBeNull();
+  });
+});
+
+describe('Earlier chats', () => {
+  const now = Date.now();
+  const earlier = (n: number, over: Partial<EarlierChat> = {}): EarlierChat[] =>
+    Array.from({ length: n }, (_, i) => ({
+      sdkSessionId: `e${i}`, title: `Old chat ${i}`, lastModified: now - i * 3_600_000,
+      createdAt: null, source: null, gridSessionId: null, ...over,
+    }));
+
+  it('asks for the list of an open project that has none yet', () => {
+    const h = setup();
+    expect(h.onLoadEarlier).toHaveBeenCalledWith('p1');
+    expect(h.onLoadEarlier).not.toHaveBeenCalledWith('p2');
+  });
+
+  it('shows a collapsed row with the count, and five rows plus Show more once opened', () => {
+    setup({ earlier: { p1: earlier(7) } });
+    const toggle = screen.getByRole('button', { name: /Earlier chats \(7\)/ });
+    expect(screen.queryByText('Old chat 0')).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByText('Old chat 4')).toBeInTheDocument();
+    expect(screen.queryByText('Old chat 5')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more…' }));
+    expect(screen.getByText('Old chat 6')).toBeInTheDocument();
+  });
+
+  it('tags where a chat came from', () => {
+    setup({ earlier: { p1: [...earlier(1, { source: 'terminal' }), ...earlier(1, { sdkSessionId: 'v', title: 'V', source: 'vscode' })] } });
+    fireEvent.click(screen.getByRole('button', { name: /Earlier chats/ }));
+    expect(screen.getByText('terminal')).toBeInTheDocument();
+    expect(screen.getByText('VS Code')).toBeInTheDocument();
+  });
+
+  it('hides a session that is already open as a chat', () => {
+    const state = stateWithChats();
+    state.projects.p1.chats.push({ id: 'sdk:1', agentId: 'claude-chat', agentLabel: 'Claude', title: 'Live one', kind: 'sdk', sessionId: 'g1' });
+    setup({ state, earlier: { p1: [...earlier(1), ...earlier(1, { sdkSessionId: 'x', title: 'Already open', gridSessionId: 'g1' })] } });
+    expect(screen.getByRole('button', { name: /Earlier chats \(1\)/ })).toBeInTheDocument();
+  });
+
+  it('search matches earlier titles and shows them', () => {
+    setup({ earlier: { p1: earlier(3) } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'search chats' }), { target: { value: 'chat 2' } });
+    expect(screen.getByText('Old chat 2')).toBeInTheDocument();
+    expect(screen.queryByText('Old chat 1')).toBeNull();
+  });
+
+  it('opens an earlier chat on click', () => {
+    const list = earlier(2);
+    const h = setup({ earlier: { p1: list } });
+    fireEvent.click(screen.getByRole('button', { name: /Earlier chats/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Old chat 1/ }));
+    expect(h.onOpenEarlier).toHaveBeenCalledWith('p1', list[1]);
   });
 });

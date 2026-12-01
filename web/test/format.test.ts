@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatElapsed, formatCost, stateLabel, stateGroup } from '@/lib/format';
+import { formatElapsed, formatCost, stateLabel, stateGroup, relativeAge } from '@/lib/format';
 
 describe('formatElapsed', () => {
   it('renders mm:ss under an hour', () => {
@@ -38,5 +38,16 @@ describe('state grouping', () => {
   it('labels states for humans', () => {
     expect(stateLabel('awaiting_permission')).toBe('needs you');
     expect(stateLabel('awaiting_input')).toBe('waiting for your message');
+  });
+});
+
+describe('relativeAge', () => {
+  const now = 1_000_000_000_000;
+  it('says now, then minutes, hours, days and weeks', () => {
+    expect(relativeAge(now - 20_000, now)).toBe('now');
+    expect(relativeAge(now - 5 * 60_000, now)).toBe('5m');
+    expect(relativeAge(now - 3 * 3_600_000, now)).toBe('3h');
+    expect(relativeAge(now - 2 * 86_400_000, now)).toBe('2d');
+    expect(relativeAge(now - 15 * 86_400_000, now)).toBe('2w');
   });
 });

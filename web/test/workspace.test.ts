@@ -3,7 +3,7 @@ import {
   initialWorkspace, select, addChat, renameChat, removeChat, addProjectTerminal,
   addHomeTerminal, removeTerminal, reconcileShells, dropProject, shellsOf,
   loadWorkspace, saveWorkspace, WORKSPACE_KEY,
-  setSidebarTab, sidebarTabOf, titleFromMessage, chatKind, setChatSession,
+  setSidebarTab, sidebarTabOf, titleFromMessage, chatKind, setChatSession, earlierInTerminal,
 } from '@/lib/workspace';
 
 const claude = (id: string) => ({ id, agentId: 'claude', agentLabel: 'Claude' });
@@ -211,5 +211,27 @@ describe('chat-view chats', () => {
     const bad = { ...s, projects: { p: { ...s.projects.p, chats: [{ ...s.projects.p.chats[0], kind: 'bogus' }] } } };
     localStorage.setItem(WORKSPACE_KEY, JSON.stringify(bad));
     expect(loadWorkspace().state).toEqual(initialWorkspace());
+  });
+});
+
+describe('earlierInTerminal', () => {
+  const earlierChat = { id: 'sdk:e', agentId: 'claude-chat', agentLabel: 'Claude', title: 'old', kind: 'sdk' as const, sessionId: null, resumeSdkSessionId: 'ext' };
+  const term = (id: string, startedAt?: number) => ({ id, agentId: 'claude', agentLabel: 'Claude', title: id, startedAt });
+
+  it('is true when a live terminal chat started before the session was last written', () => {
+    expect(earlierInTerminal(earlierChat, [term('chat:1', 100)], new Set(['chat:1']), 200)).toBe(true);
+  });
+
+  it('is false when the only terminal chat started after the session was last written', () => {
+    expect(earlierInTerminal(earlierChat, [term('chat:1', 300)], new Set(['chat:1']), 200)).toBe(false);
+  });
+
+  it('is false with no live terminal chat, and for a chat that is not resuming anything', () => {
+    expect(earlierInTerminal(earlierChat, [term('chat:1', 100)], new Set(), 200)).toBe(false);
+    expect(earlierInTerminal({ ...earlierChat, resumeSdkSessionId: undefined }, [term('chat:1', 1)], new Set(['chat:1']), 200)).toBe(false);
+  });
+
+  it('errs towards the warning when it cannot tell', () => {
+    expect(earlierInTerminal(earlierChat, [term('chat:old')], new Set(['chat:old']), undefined)).toBe(true);
   });
 });

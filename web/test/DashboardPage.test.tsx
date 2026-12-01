@@ -46,7 +46,7 @@ const parked = (over: Partial<SessionSummary> = {}): SessionSummary => summary({
     toolName: 'Bash',
     input: { command: 'rm -rf build/' },
     questions: null,
-    since: 0,
+    since: 0, canAlwaysAllow: false,
   },
   ...over,
 });
@@ -99,7 +99,7 @@ describe('DashboardPage', () => {
           toolName: 'Write',
           input: { file_path: '/tmp/x' },
           questions: null,
-          since: 0,
+          since: 0, canAlwaysAllow: false,
         },
       }),
       parked({ id: 's1' }),

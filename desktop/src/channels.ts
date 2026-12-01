@@ -71,4 +71,6 @@ export type DataOp =
   | 'listAgents' | 'createAgent' | 'updateAgent' | 'deleteAgent'
   | 'listSessions' | 'getSession' | 'startSession'
   | 'say' | 'stop' | 'decidePermission' | 'answerQuestion'
-  | 'eventsAfter';
+  | 'eventsAfter'
+  // chat view: project ids, never paths; main resolves the folder.
+  | 'startChatSession' | 'chatHistory' | 'listEarlierChats' | 'earlierHistory' | 'interrupt';

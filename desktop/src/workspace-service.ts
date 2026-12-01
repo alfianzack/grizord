@@ -16,7 +16,7 @@ export interface WorkspaceDeps {
  * The folder behind a project id. A project's id is its editor-root id, so the
  * path always comes from the database — the renderer never supplies one.
  */
-function projectCwd(deps: WorkspaceDeps, projectId: string): string {
+export function projectCwd(deps: Pick<WorkspaceDeps, 'db'>, projectId: string): string {
   const root = getEditorRoot(deps.db, projectId);
   if (!root) throw new Error('this project is no longer known');
   if (!root.exists) throw new Error(`folder no longer exists: ${root.path}`);

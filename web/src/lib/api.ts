@@ -1,5 +1,5 @@
 import type {
-  Agent, NewAgent, GridAgentEvent, Session, SessionSummary,
+  Agent, ChatSegment, EarlierChat, NewAgent, GridAgentEvent, Session, SessionSummary,
 } from '@grid-agent/shared';
 import { getBridge } from './bridge';
 
@@ -41,6 +41,10 @@ function call<T>(op: string, args: unknown[], http: () => Promise<T>): Promise<T
   return getBridge() ? viaBridge<T>(op, args) : http();
 }
 
+/** Chat view lives in the desktop app; the browser build has no project folders. */
+const desktopOnly = <T>(): Promise<T> =>
+  Promise.reject(new ApiError(501, 'only in the desktop app'));
+
 const post = (path: string, body: unknown) =>
   viaHttp<void>(path, { method: 'POST', body: JSON.stringify(body) });
 
@@ -81,10 +85,32 @@ export const api = {
       viaHttp(`/api/sessions/${id}/stop`, { method: 'POST' })),
 
   decidePermission: (
-    id: string, requestId: string, decision: 'allow' | 'deny', message?: string,
+    id: string, requestId: string, decision: 'allow' | 'deny', message?: string, always?: boolean,
   ) =>
-    call<void>('decidePermission', [id, requestId, decision, message], () =>
-      post(`/api/sessions/${id}/permission`, { requestId, decision, message })),
+    call<void>(
+      'decidePermission',
+      always === undefined ? [id, requestId, decision, message] : [id, requestId, decision, message, always],
+      () => post(`/api/sessions/${id}/permission`, { requestId, decision, message, ...(always ? { always } : {}) }),
+    ),
+
+  /** Stops the current turn only; the session stays open. */
+  interrupt: (id: string) =>
+    call<void>('interrupt', [id], () =>
+      viaHttp(`/api/sessions/${id}/interrupt`, { method: 'POST' })),
+
+  startChatSession: (
+    projectId: string,
+    input: { prompt: string; parentSessionId?: string; resumeSdkSessionId?: string },
+  ) => call<Session>('startChatSession', [projectId, input], desktopOnly),
+
+  chatHistory: (sessionId: string) =>
+    call<ChatSegment[]>('chatHistory', [sessionId], desktopOnly),
+
+  listEarlierChats: (projectId: string) =>
+    call<EarlierChat[]>('listEarlierChats', [projectId], desktopOnly),
+
+  earlierHistory: (projectId: string, sdkSessionId: string) =>
+    call<GridAgentEvent[]>('earlierHistory', [projectId, sdkSessionId], desktopOnly),
 
   answerQuestion: (id: string, requestId: string, answers: Record<string, string>) =>
     call<void>('answerQuestion', [id, requestId, answers], () =>

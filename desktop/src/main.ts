@@ -160,6 +160,28 @@ function registerIpc() {
       case 'decidePermission':
         return b.decidePermission(
           args[0] as string, args[1] as string, args[2] as 'allow' | 'deny', args[3] as string,
+          args[4] === true,
+        );
+      case 'interrupt': return b.interrupt(args[0] as string);
+      // The folder always comes from the project id, so the renderer can never
+      // point an agent at a path main did not hand out.
+      case 'startChatSession': {
+        const input = (args[1] ?? {}) as {
+          prompt?: string; parentSessionId?: string; resumeSdkSessionId?: string;
+        };
+        return b.startChatSession({
+          cwd: workspace.projectCwd({ db: b.db }, args[0] as string),
+          prompt: String(input.prompt ?? ''),
+          parentSessionId: input.parentSessionId,
+          resumeSdkSessionId: input.resumeSdkSessionId,
+        });
+      }
+      case 'chatHistory': return b.chatHistory(args[0] as string);
+      case 'listEarlierChats':
+        return b.listEarlierChats(workspace.projectCwd({ db: b.db }, args[0] as string));
+      case 'earlierHistory':
+        return b.earlierHistory(
+          args[1] as string, workspace.projectCwd({ db: b.db }, args[0] as string),
         );
       case 'answerQuestion':
         return b.answerQuestion(args[0] as string, args[1] as string, args[2] as never);

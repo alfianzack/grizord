@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import type { Database as Db } from 'better-sqlite3';
 import { ensureEditorRootTable, addEditorRoot } from '../src/db/editor-roots.ts';
 import { ensureProjectTable, addProject } from '../src/db/projects.ts';
-import { startChat, createProjectTerminal, deliverFirstMessage, pasteIntoChat, type WorkspaceDeps } from '../src/workspace-service.ts';
+import { startChat, createProjectTerminal, deliverFirstMessage, pasteIntoChat, projectCwd, type WorkspaceDeps } from '../src/workspace-service.ts';
 
 let dir: string;
 let db: Db;
@@ -158,5 +158,12 @@ describe('pasteIntoChat', () => {
   it('reports not-ready when the paste itself fails', () => {
     pasteOk = false;
     expect(pasteIntoChat(deps(), 'chat:1', 'claude', 'go')).toBe('not-ready');
+  });
+});
+
+describe('projectCwd', () => {
+  it('returns the project folder and refuses an unknown project', () => {
+    expect(projectCwd(deps(), projectId)).toBe(dir);
+    expect(() => projectCwd(deps(), 'nope')).toThrow(/no longer known/);
   });
 });

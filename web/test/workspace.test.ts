@@ -3,7 +3,7 @@ import {
   initialWorkspace, select, addChat, renameChat, removeChat, addProjectTerminal,
   addHomeTerminal, removeTerminal, reconcileShells, dropProject, shellsOf,
   loadWorkspace, saveWorkspace, WORKSPACE_KEY,
-  setSidebarTab, sidebarTabOf, titleFromMessage,
+  setSidebarTab, sidebarTabOf, titleFromMessage, chatKind, setChatSession,
 } from '@/lib/workspace';
 
 const claude = (id: string) => ({ id, agentId: 'claude', agentLabel: 'Claude' });
@@ -164,5 +164,52 @@ describe('sidebar tab and titles', () => {
     let s = addChat(initialWorkspace(), 'p1', { ...claude('c1'), title: 'fix the bug' });
     s = addChat(s, 'p1', claude('c2'));
     expect(s.projects.p1.chats.map((c) => c.title)).toEqual(['fix the bug', 'Claude · Chat 1']);
+  });
+});
+
+describe('chat-view chats', () => {
+  const sdk = { id: 'sdk:1', agentId: 'claude-chat', agentLabel: 'Claude (chat)', kind: 'sdk' as const, sessionId: null };
+
+  it('loads an old stored chat with no kind as a terminal chat', () => {
+    const s = addChat(initialWorkspace(), 'p', claude('chat:1'));
+    localStorage.setItem(WORKSPACE_KEY, JSON.stringify(s));
+    const loaded = loadWorkspace().state;
+    expect(chatKind(loaded.projects.p.chats[0])).toBe('terminal');
+  });
+
+  it('keeps an sdk chat that has no live shell, and drops a dead terminal chat', () => {
+    let s = addChat(initialWorkspace(), 'p', sdk);
+    s = addChat(s, 'p', claude('chat:dead'));
+    const r = reconcileShells(s, []);
+    expect(r.projects.p.chats.map((c) => c.id)).toEqual(['sdk:1']);
+    expect(r.homeTerminalIds).toEqual([]);
+  });
+
+  it('does not count sdk chats as shells', () => {
+    let s = addChat(initialWorkspace(), 'p', sdk);
+    s = addChat(s, 'p', claude('chat:1'));
+    expect(shellsOf(s, 'p')).toEqual(['chat:1']);
+  });
+
+  it('setChatSession sets the session and clears the earlier id', () => {
+    const s = addChat(initialWorkspace(), 'p', { ...sdk, resumeSdkSessionId: 'ext' });
+    const next = setChatSession(s, 'sdk:1', 'sess-2');
+    expect(next.projects.p.chats[0]).toMatchObject({ sessionId: 'sess-2' });
+    expect(next.projects.p.chats[0].resumeSdkSessionId).toBeUndefined();
+  });
+
+  it('round-trips sdk chat fields through storage', () => {
+    const s = addChat(initialWorkspace(), 'p', { ...sdk, resumeSdkSessionId: 'ext', earlierSource: 'vscode', startedAt: 5 });
+    saveWorkspace(s);
+    expect(loadWorkspace().state.projects.p.chats[0]).toMatchObject({
+      kind: 'sdk', sessionId: null, resumeSdkSessionId: 'ext', earlierSource: 'vscode', startedAt: 5,
+    });
+  });
+
+  it('falls back like other invalid data for an unknown chat kind', () => {
+    const s = addChat(initialWorkspace(), 'p', claude('chat:1'));
+    const bad = { ...s, projects: { p: { ...s.projects.p, chats: [{ ...s.projects.p.chats[0], kind: 'bogus' }] } } };
+    localStorage.setItem(WORKSPACE_KEY, JSON.stringify(bad));
+    expect(loadWorkspace().state).toEqual(initialWorkspace());
   });
 });

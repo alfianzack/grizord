@@ -13,6 +13,8 @@
  * against main's live shells covers chats and terminals alike.
  */
 
+import type { EarlierSource } from '@grid-agent/shared';
+
 export type View = 'chat' | 'editor' | 'terminal';
 
 export type Selection =
@@ -26,7 +28,22 @@ export interface Chat {
   agentId: string;
   agentLabel: string;
   title: string;
+  /** Absent on chats stored before chat view existed: those are terminal chats. */
+  kind?: 'terminal' | 'sdk';
+  /** sdk chats: the newest Grid Agent session of the conversation; null before the first send. */
+  sessionId?: string | null;
+  /** sdk chats opened from Earlier chats and not yet continued: the Claude Code session to resume. */
+  resumeSdkSessionId?: string;
+  earlierSource?: EarlierSource;
+  /** When the chat was opened; terminal chats use it to tell which earlier sessions they may be writing. */
+  startedAt?: number;
 }
+
+export function chatKind(c: Chat): 'terminal' | 'sdk' {
+  return c.kind ?? 'terminal';
+}
+
+const isShell = (c: Chat) => chatKind(c) === 'terminal';
 
 export interface ProjectUi {
   chats: Chat[];
@@ -124,7 +141,7 @@ export function titleFromMessage(text: string): string | null {
 
 export function addChat(
   s: WorkspaceState, projectId: string,
-  chat: { id: string; agentId: string; agentLabel: string; title?: string },
+  chat: Omit<Chat, 'title'> & { title?: string },
 ): WorkspaceState {
   const { title, ...rest } = chat;
   const next = withProject(s, projectId, (p) => ({
@@ -146,6 +163,20 @@ export function renameChat(s: WorkspaceState, chatId: string, title: string): Wo
   if (!trimmed) return s;
   return mapProjects(s, (p) => (p.chats.some((c) => c.id === chatId)
     ? { ...p, chats: p.chats.map((c) => (c.id === chatId ? { ...c, title: trimmed } : c)) }
+    : p));
+}
+
+/** An sdk chat got (another) session: a first send, or a continuation. */
+export function setChatSession(s: WorkspaceState, chatId: string, sessionId: string): WorkspaceState {
+  return mapProjects(s, (p) => (p.chats.some((c) => c.id === chatId)
+    ? {
+      ...p,
+      chats: p.chats.map((c) => {
+        if (c.id !== chatId) return c;
+        const { resumeSdkSessionId: _gone, ...rest } = c;
+        return { ...rest, sessionId };
+      }),
+    }
     : p));
 }
 
@@ -202,7 +233,8 @@ export function dropProject(s: WorkspaceState, projectId: string): WorkspaceStat
 /** Every shell a project owns: its chats, then its terminals. */
 export function shellsOf(s: WorkspaceState, projectId: string): string[] {
   const p = s.projects[projectId];
-  return p ? [...p.chats.map((c) => c.id), ...p.terminalIds] : [];
+  // sdk chats are not shells: nothing to kill, nothing counted against the cap.
+  return p ? [...p.chats.filter(isShell).map((c) => c.id), ...p.terminalIds] : [];
 }
 
 /**
@@ -216,7 +248,8 @@ export function reconcileShells(s: WorkspaceState, liveIds: string[]): Workspace
   const live = new Set(liveIds);
 
   const projects = mapProjects(s, (p) => {
-    const chats = p.chats.filter((c) => live.has(c.id));
+    // sdk chats live in the backend's database, not in a shell: never dropped here.
+    const chats = p.chats.filter((c) => !isShell(c) || live.has(c.id));
     const activeChatId = chats.some((c) => c.id === p.activeChatId) ? p.activeChatId : null;
     return { ...p, chats, terminalIds: p.terminalIds.filter((t) => live.has(t)), activeChatId };
   }).projects;
@@ -224,7 +257,7 @@ export function reconcileShells(s: WorkspaceState, liveIds: string[]): Workspace
 
   const claimed = new Set([
     ...homeKept,
-    ...Object.values(projects).flatMap((p) => [...p.chats.map((c) => c.id), ...p.terminalIds]),
+    ...Object.values(projects).flatMap((p) => [...p.chats.filter(isShell).map((c) => c.id), ...p.terminalIds]),
   ]);
   const orphans = liveIds.filter((id) => !claimed.has(id));
 
@@ -242,8 +275,14 @@ function isStringArray(v: unknown): v is string[] {
 function isChat(v: unknown): v is Chat {
   if (!v || typeof v !== 'object') return false;
   const c = v as Partial<Chat>;
+  const optional = (x: unknown, ok: (y: unknown) => boolean) => x === undefined || ok(x);
   return typeof c.id === 'string' && typeof c.agentId === 'string'
-    && typeof c.agentLabel === 'string' && typeof c.title === 'string';
+    && typeof c.agentLabel === 'string' && typeof c.title === 'string'
+    && optional(c.kind, (k) => k === 'terminal' || k === 'sdk')
+    && optional(c.sessionId, (x) => x === null || typeof x === 'string')
+    && optional(c.resumeSdkSessionId, (x) => typeof x === 'string')
+    && optional(c.earlierSource, (x) => x === null || x === 'terminal' || x === 'vscode')
+    && optional(c.startedAt, (x) => typeof x === 'number');
 }
 
 function isProjectUi(v: unknown): v is ProjectUi {

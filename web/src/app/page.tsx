@@ -20,8 +20,10 @@ import {
   initialWorkspace, loadWorkspace, saveWorkspace, select, setView, showNewChat, addChat,
   activateChat, renameChat, removeChat, addProjectTerminal, addHomeTerminal, removeTerminal,
   toggleExpanded, dropProject, shellsOf, reconcileShells, setSidebarTab, titleFromMessage,
-  type ProjectUi, type Selection, type WorkspaceState,
+  setChatSession, chatKind,
+  type Chat, type ProjectUi, type Selection, type WorkspaceState,
 } from '@/lib/workspace';
+import { api as dataApi } from '@/lib/api';
 
 type Editor = NonNullable<GridAgentBridge['editor']>;
 type Shell = Awaited<ReturnType<GridAgentBridge['pty']['list']>>[number];
@@ -30,6 +32,12 @@ type Shell = Awaited<ReturnType<GridAgentBridge['pty']['list']>>[number];
 const LIVE_POLL_MS = 5000;
 
 const EMPTY_PROJECT: ProjectUi = { chats: [], terminalIds: [], view: 'chat', activeChatId: null };
+
+/**
+ * The chat-view agent, listed first in every agent picker. It is not a CLI:
+ * picking it starts an Agent SDK session in the project instead of a terminal.
+ */
+export const CHAT_VIEW_AGENT: ChatAgent = { id: 'claude-chat', label: 'Claude (chat)', installed: true };
 
 /** Where Home's prompt box keeps its busy flag and start error; projects use their id. */
 const HOME_KEY = 'home';
@@ -246,7 +254,45 @@ export default function HomePage() {
    * box once that box has appeared. If it never does, the task waits in a
    * banner above the chat for the user's Copy or Send now.
    */
+  /** Shows a just-added chat: on the Chats tab, its project unfolded. */
+  function listed(s: WorkspaceState, projectId: string): WorkspaceState {
+    const onChats = setSidebarTab(s, 'chats');
+    return onChats.expanded.includes(projectId) ? onChats : toggleExpanded(onChats, projectId);
+  }
+
+  /**
+   * A chat-view chat. With a task, its session starts now and the chat opens on
+   * it; blank, the chat opens empty and its first message starts the session.
+   */
+  async function startSdkChat(key: string, projectId: string, text: string) {
+    if (starting[key]) return;
+    setStarting((m) => ({ ...m, [key]: true }));
+    clearStartError(key);
+    try {
+      const sessionId = text.trim() === ''
+        ? null
+        : (await dataApi.startChatSession(projectId, { prompt: text })).id;
+      setState((prev) => listed(addChat(prev, projectId, {
+        id: `sdk:${crypto.randomUUID()}`,
+        agentId: CHAT_VIEW_AGENT.id,
+        agentLabel: 'Claude',
+        kind: 'sdk',
+        sessionId,
+        startedAt: Date.now(),
+        title: titleFromMessage(text) ?? undefined,
+      }), projectId));
+    } catch (e) {
+      setStartErrors((m) => ({ ...m, [key]: messageOf(e) }));
+    } finally {
+      setStarting((m) => ({ ...m, [key]: false }));
+    }
+  }
+
   async function startChat(key: string, projectId: string, agentId: string, text: string) {
+    if (agentId === CHAT_VIEW_AGENT.id) {
+      await startSdkChat(key, projectId, text);
+      return;
+    }
     const api = getBridge()?.projects;
     if (!api || starting[key]) return;
     // Cleared in the same batch as busy rises: PromptBox empties its text when
@@ -261,11 +307,10 @@ export default function HomePage() {
       setState((prev) => {
         // Blank text gets the default "<label> · Chat N" title.
         const added = addChat(prev, projectId, {
-          id: chatId, agentId, agentLabel, title: titleFromMessage(text) ?? undefined,
+          id: chatId, agentId, agentLabel, title: titleFromMessage(text) ?? undefined, startedAt: Date.now(),
         });
         // On the Chats tab and unfolded, so the new chat's row is on show in the sidebar.
-        const listed = setSidebarTab(added, 'chats');
-        return listed.expanded.includes(projectId) ? listed : toggleExpanded(listed, projectId);
+        return listed(added, projectId);
       });
       // A blank task starts the chat as before, with nothing to hand over.
       if (text.trim() === '') return;
@@ -338,6 +383,15 @@ export default function HomePage() {
   }, []);
 
   const closeShell = useCallback((id: string) => {
+    const sdk = Object.values(stateRef.current.projects).flatMap((p) => p.chats)
+      .find((c): c is Chat => c.id === id && chatKind(c) === 'sdk');
+    if (sdk) {
+      // No shell to kill. A session still working is stopped; its history stays
+      // in the database and comes back through Earlier chats.
+      if (sdk.sessionId) void dataApi.stop(sdk.sessionId).catch(() => {});
+      setState((prev) => removeChat(prev, id));
+      return;
+    }
     void getBridge()?.pty.kill(id).finally(refreshLive);
     // Whichever it is: removeChat ignores a terminal id and removeTerminal a chat id.
     setState((prev) => removeTerminal(removeChat(prev, id), id));
@@ -407,17 +461,27 @@ export default function HomePage() {
     setState((prev) => select(prev, { kind: 'home' }));
   }
 
-  /**
-   * A project's hover "+": starts a Claude chat there at once, no task asked.
-   * Claude, or else the first installed agent. With none installed the
-   * project's new-chat screen shows instead, and a start error lands there too.
-   */
+  /** A project's hover "+": opens an empty chat-view chat there at once, no task asked. */
   function newChatIn(projectId: string) {
     clearStartError(projectId);
     setState((p) => showNewChat(select(p, { kind: 'project', projectId }), projectId));
-    const installed = agents.filter((a) => a.installed);
-    const agent = installed.find((a) => a.id === 'claude') ?? installed[0];
-    if (agent) void startChat(projectId, projectId, agent.id, '');
+    void startChat(projectId, projectId, CHAT_VIEW_AGENT.id, '');
+  }
+
+  // Chat view first; the CLIs after it, named for where they run.
+  const pickerAgents: ChatAgent[] = [
+    CHAT_VIEW_AGENT,
+    ...agents.map((a) => ({ ...a, label: `${a.label} (terminal)` })),
+  ];
+
+  // A chat-view chat is live while its session is; a terminal chat while its shell is.
+  const shownLiveIds = new Set(liveChatIds);
+  for (const p of Object.values(state.projects)) {
+    for (const c of p.chats) {
+      if (chatKind(c) !== 'sdk' || !c.sessionId) continue;
+      const s = summaries.find((x) => x.id === c.sessionId);
+      if (s && s.endedAt === null) shownLiveIds.add(c.id);
+    }
   }
 
   // The browser build has only the SDK agents to show.
@@ -444,7 +508,7 @@ export default function HomePage() {
             onShowOpen={showConnections}
           />
         ) : null}
-        liveChatIds={liveChatIds}
+        liveChatIds={shownLiveIds}
         onSelect={selectFromSidebar}
         onToggle={(id) => setState((p) => toggleExpanded(p, id))}
         onOpenFolder={() => void openFolder()}
@@ -511,7 +575,7 @@ export default function HomePage() {
               <PromptBox
                 projects={projects}
                 projectId={homeProject}
-                agents={agents}
+                agents={pickerAgents}
                 busy={starting[HOME_KEY] ?? false}
                 error={startErrors[HOME_KEY] ?? null}
                 onPickProject={setHomeProjectId}
@@ -542,7 +606,11 @@ export default function HomePage() {
             editor={editor}
             desktop={desktop}
             cwdById={cwdById}
-            agents={agents}
+            agents={pickerAgents}
+            summaries={summaries}
+            onChatSession={(chatId, sessionId) => setState((p) => setChatSession(p, chatId, sessionId))}
+            inTerminal={() => false}
+            onGoToTerminal={() => {}}
             starting={starting[project.id] ?? false}
             startError={startErrors[project.id] ?? null}
             settings={settings}

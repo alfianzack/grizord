@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import type { ChatAgent, Project } from '@grid-agent/shared';
+import type { ChatAgent, Project, SessionSummary } from '@grid-agent/shared';
 import type { GridAgentBridge } from '@/lib/bridge';
-import type { ProjectUi, View } from '@/lib/workspace';
+import { chatKind, type Chat, type ProjectUi, type View } from '@/lib/workspace';
+import { ChatView } from './chat/ChatView';
 import { TerminalGrid } from './TerminalGrid';
 import { TerminalsTab } from './TerminalsTab';
 import { EditorTab } from './EditorTab';
@@ -45,7 +46,7 @@ export interface Undelivered {
  */
 export function ProjectView({
   project, projects, ui, hidden, editor, desktop, cwdById, agents, starting, startError,
-  settings, undelivered,
+  settings, undelivered, summaries, inTerminal, onChatSession, onGoToTerminal,
   onView, onSend, onSendNow, onDismissUndelivered, onNewTerminal, onCloseShell, onDirtyCount,
 }: {
   project: Project;
@@ -64,6 +65,12 @@ export function ProjectView({
   settings: ReactNode;
   /** First messages main could not hand over, by chat id. */
   undelivered: Record<string, Undelivered>;
+  /** Session summaries, for each chat-view chat's state and waiting request. */
+  summaries: SessionSummary[];
+  /** Whether a chat-view chat's earlier session may still be open in a terminal tile. */
+  inTerminal: (chat: Chat) => boolean;
+  onChatSession: (chatId: string, sessionId: string) => void;
+  onGoToTerminal: (chat: Chat) => void;
   onView: (view: View) => void;
   onSend: (projectId: string, agentId: string, text: string) => void;
   onSendNow: (chatId: string) => void;
@@ -118,6 +125,22 @@ export function ProjectView({
           />
         )}
         {ui.chats.map((chat) => {
+          if (chatKind(chat) === 'sdk') {
+            return (
+              <div key={chat.id} hidden={chat.id !== ui.activeChatId}>
+                <div style={{ height: CHAT_HEIGHT }}>
+                  <ChatView
+                    projectId={project.id}
+                    chat={chat}
+                    summary={summaries.find((s) => s.id === chat.sessionId) ?? null}
+                    inTerminal={inTerminal(chat)}
+                    onSession={(sessionId) => onChatSession(chat.id, sessionId)}
+                    onGoToTerminal={() => onGoToTerminal(chat)}
+                  />
+                </div>
+              </div>
+            );
+          }
           const pending = undelivered[chat.id];
           return (
             <div key={chat.id} hidden={chat.id !== ui.activeChatId}>

@@ -32,6 +32,7 @@ function setup(u: ProjectUi, onView = vi.fn(), over: { project?: Project; undeli
     undelivered: over.undelivered ?? {},
     onSend: vi.fn(), onSendNow: vi.fn(), onDismissUndelivered: vi.fn(),
     onNewTerminal: vi.fn(), onCloseShell: vi.fn(), onDirtyCount: vi.fn(),
+    summaries: [], inTerminal: () => false, onChatSession: vi.fn(), onGoToTerminal: vi.fn(),
   };
   const r = render(<ProjectView {...props} />);
   return { ...r, props, rerender: (next: ProjectUi) => r.rerender(<ProjectView {...props} ui={next} />) };
@@ -125,5 +126,16 @@ describe('ProjectView', () => {
     expect(screen.getByRole('tab', { name: 'Editor' }).getAttribute('aria-selected')).toBe('true');
     await userEvent.click(screen.getByRole('tab', { name: 'Chat' }));
     expect(props.onView).toHaveBeenCalledWith('chat');
+  });
+});
+
+describe('chat-view chats', () => {
+  it('renders the chat view for an sdk chat instead of a terminal tile', () => {
+    setup(ui({
+      chats: [{ id: 'sdk:1', agentId: 'claude-chat', agentLabel: 'Claude', title: 'Hi', kind: 'sdk', sessionId: null }],
+      activeChatId: 'sdk:1',
+    }));
+    expect(screen.getByRole('textbox', { name: 'message' })).toBeInTheDocument();
+    expect(screen.queryByTestId('terminal-pane')).toBeNull();
   });
 });

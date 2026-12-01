@@ -136,7 +136,7 @@ export function PromptBox({
         )}
 
         <p className="mt-3 text-xs text-[var(--color-muted)]">
-          Chats are gone when you quit Grid Agent. Projects stay.
+          Terminal chats are gone when you quit Grid Agent. Chat-view chats and projects stay.
         </p>
       </div>
     </div>

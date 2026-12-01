@@ -93,6 +93,14 @@ const bridge = {
     pasteIntoChat: vi.fn(async (): Promise<'pasted' | 'not-ready'> => 'pasted'),
     createTerminal: vi.fn(async () => ({ terminalId: 'term:p1', cwd: 'C:/work/alpha' })),
   },
+  data: {
+    call: vi.fn(async (op: string, ..._args: unknown[]) => {
+      if (op === 'startChatSession') return { ok: true, value: { id: 's1' } };
+      if (op === 'chatHistory' || op === 'earlierHistory' || op === 'listEarlierChats') return { ok: true, value: [] };
+      return { ok: true, value: undefined };
+    }),
+    onSessionEvent: vi.fn(() => () => {}),
+  },
 };
 
 const TASK = 'fix the resize bug';
@@ -123,8 +131,14 @@ async function visibleTask(): Promise<HTMLElement> {
   });
 }
 
-/** Types a task into the visible prompt box and sends it once an agent is known. */
-async function sendTask(text = TASK) {
+/** Types a task into the visible prompt box and sends it once an agent is known. Terminal Claude unless told otherwise. */
+async function sendTask(text = TASK, agent = 'claude') {
+  const picker = await waitFor(() => {
+    const [select] = shown(screen.getAllByRole('combobox', { name: 'agent', hidden: true }));
+    expect(within(select).getAllByRole('option').length).toBeGreaterThan(1);
+    return select;
+  });
+  await userEvent.selectOptions(picker, agent);
   await userEvent.type(await visibleTask(), text);
   const send = await waitFor(() => {
     const [button] = shown(screen.getAllByRole('button', { name: 'send', hidden: true }));
@@ -281,6 +295,9 @@ describe('HomePage', () => {
 
   it('a blank task starts a chat with the default title and delivers nothing', async () => {
     await openAlpha();
+    const [picker] = shown(screen.getAllByRole('combobox', { name: 'agent', hidden: true }));
+    await waitFor(() => expect(within(picker).getAllByRole('option')).toHaveLength(2));
+    await userEvent.selectOptions(picker, 'claude');
     const [send] = shown(screen.getAllByRole('button', { name: 'send', hidden: true }));
     await waitFor(() => expect(send).toBeEnabled());
     await userEvent.click(send);
@@ -307,17 +324,50 @@ describe('HomePage', () => {
     expect(sidebar().getByRole('button', { name: TASK })).toBeInTheDocument();
   });
 
-  it("a project's + starts a Claude chat at once, with no prompt box", async () => {
+  it("a project's + starts a chat-view chat at once, with an empty message box", async () => {
     mainProjects = [alpha];
     render(<HomePage />);
     await waitFor(() => expect(bridge.projects.agents).toHaveBeenCalled());
-    await waitFor(() => expect(shown(screen.getAllByRole('combobox', { name: 'agent', hidden: true }))[0]).toHaveValue('claude'));
     await userEvent.click(await sidebar().findByRole('button', { name: 'new chat in alpha' }));
 
-    await waitFor(() => expect(visiblePaneIds()).toEqual(['chat:1']));
-    expect(bridge.projects.startChat).toHaveBeenCalledWith('p1', 'claude');
+    await waitFor(() => expect(shown(screen.getAllByRole('textbox', { name: 'message', hidden: true }))).toHaveLength(1));
+    expect(visiblePaneIds()).toEqual([]);
+    expect(bridge.projects.startChat).not.toHaveBeenCalled();
+    expect(bridge.data.call).not.toHaveBeenCalledWith('startChatSession', expect.anything(), expect.anything());
     expect(sidebar().getByRole('button', { name: 'Claude · Chat 1' })).toBeInTheDocument();
-    expect(bridge.projects.deliverFirstMessage).not.toHaveBeenCalled();
+  });
+
+  it('lists Claude (chat) first and selected, and the CLI agents as terminal', async () => {
+    mainProjects = [alpha];
+    render(<HomePage />);
+    const picker = await waitFor(() => {
+      const [select] = shown(screen.getAllByRole('combobox', { name: 'agent', hidden: true }));
+      expect(within(select).getAllByRole('option')).toHaveLength(2);
+      return select;
+    });
+    expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Claude (chat)', 'Claude (terminal)']);
+    expect(picker).toHaveValue('claude-chat');
+  });
+
+  it('a task sent with Claude (chat) starts a chat session and shows the chat view', async () => {
+    await openAlpha();
+    await sendTask(TASK, 'claude-chat');
+    await waitFor(() => expect(bridge.data.call).toHaveBeenCalledWith('startChatSession', 'p1', { prompt: TASK }));
+    await waitFor(() => expect(shown(screen.getAllByRole('textbox', { name: 'message', hidden: true }))).toHaveLength(1));
+    expect(visiblePaneIds()).toEqual([]);
+    expect(bridge.projects.startChat).not.toHaveBeenCalled();
+    expect(sidebar().getByRole('button', { name: TASK })).toBeInTheDocument();
+  });
+
+  it('a chat-view chat whose session is live shows a green dot', async () => {
+    summaries.push({
+      id: 's1', agentId: 'grid-agent-chat', agentName: 'Claude (chat)', state: 'running', currentActivity: null,
+      turns: 0, costUsd: 0, startedAt: 1, endedAt: null, origin: 'new', parentSessionId: null, pendingRequest: null,
+    });
+    await openAlpha();
+    await sendTask(TASK, 'claude-chat');
+    const row = await sidebar().findByRole('button', { name: TASK });
+    expect(row.parentElement!.querySelector('[data-live]')).toHaveAttribute('data-live', 'true');
   });
 
   it("the Servers tab shows the remote panes, as Connections does", async () => {

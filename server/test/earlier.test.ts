@@ -1,10 +1,14 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Database } from 'better-sqlite3';
 import { openDb } from '../src/db/index.ts';
 import { createSession, patchSession } from '../src/db/sessions.ts';
+import { createAgent } from '../src/db/agents.ts';
 import { ensureChatAgent, CHAT_AGENT_ID } from '../src/chat-agent.ts';
 import {
-  listEarlierChats, earlierHistory, projectDirName, type EarlierDeps,
+  listEarlierChats, earlierHistory, projectDirName, readProjectTrusted, lastMessageUuid, type EarlierDeps,
 } from '../src/earlier.ts';
 
 let db: Database;
@@ -50,6 +54,17 @@ describe('listEarlierChats', () => {
     expect(out.map((c) => c.source)).toEqual(['terminal', 'vscode', null]);
   });
 
+  it('does not link a saved agent session, which chat view must never take over', async () => {
+    const saved = createAgent(db, {
+      name: 'fixer', description: null, cwd: '/p', systemPrompt: null, model: 'm',
+      disallowedTools: [], permissionMode: 'default', maxTurns: null,
+    });
+    const row = createSession(db, { agentId: saved.id, prompt: 'x', cwd: '/p', parentSessionId: null, origin: 'new' });
+    patchSession(db, row.id, { sdkSessionId: 'agent-run' });
+    const out = await listEarlierChats(db, deps({ sessions: [{ sessionId: 'agent-run', summary: 'a', lastModified: 1 }] }), '/p');
+    expect(out[0].gridSessionId).toBeNull();
+  });
+
   it('links a session already in the DB through gridSessionId', async () => {
     const row = createSession(db, { agentId: CHAT_AGENT_ID, prompt: 'x', cwd: '/p', parentSessionId: null, origin: 'new' });
     patchSession(db, row.id, { sdkSessionId: 'known' });
@@ -79,6 +94,15 @@ describe('earlierHistory', () => {
     expect(events[4].payload).toEqual({ text: 'thanks' });
   });
 
+  it('stops at the message the chat resumed from, so turns added since are not drawn twice', async () => {
+    const events = await earlierHistory(deps({ messages: { s1: [
+      { type: 'user', uuid: 'u1', message: { content: 'old' } },
+      { type: 'assistant', uuid: 'a1', message: { content: [{ type: 'text', text: 'old reply' }] } },
+      { type: 'user', uuid: 'u2', message: { content: 'new from chat view' } },
+    ] } }), 's1', '/p', 'a1');
+    expect(events.map((e) => e.payload.text)).toEqual(['old', 'old reply']);
+  });
+
   it('returns [] for an unknown session', async () => {
     expect(await earlierHistory(deps(), 'nope', '/p')).toEqual([]);
   });
@@ -89,5 +113,33 @@ describe('projectDirName', () => {
     expect(projectDirName(String.raw`C:\Users\alfia\Documents\fahmi\project\produk\grizord`))
       .toBe('C--Users-alfia-Documents-fahmi-project-produk-grizord');
     expect(projectDirName('/home/a.b/x_y')).toBe('-home-a-b-x-y');
+  });
+});
+
+describe('readProjectTrusted', () => {
+  function config(projects: Record<string, unknown>): string {
+    const file = join(mkdtempSync(join(tmpdir(), 'trust-')), '.claude.json');
+    writeFileSync(file, JSON.stringify({ projects }));
+    return file;
+  }
+
+  it('is true only for a folder whose trust question was accepted, matching Windows paths', () => {
+    const file = config({ 'C:/work/alpha': { hasTrustDialogAccepted: true }, 'C:/work/beta': { hasTrustDialogAccepted: false } });
+    expect(readProjectTrusted(String.raw`C:\work\alpha`, file)).toBe(true);
+    expect(readProjectTrusted('c:/work/alpha/', file)).toBe(true);
+    expect(readProjectTrusted(String.raw`C:\work\beta`, file)).toBe(false);
+    expect(readProjectTrusted(String.raw`C:\work\gamma`, file)).toBe(false);
+  });
+
+  it('is false when the config cannot be read', () => {
+    expect(readProjectTrusted('/x', join(tmpdir(), 'no-such-dir-xyz', '.claude.json'))).toBe(false);
+  });
+});
+
+describe('lastMessageUuid', () => {
+  it('returns the id of the newest message, or null for an unknown session', async () => {
+    const d = deps({ messages: { s: [{ type: 'user', uuid: 'u1', message: {} }, { type: 'assistant', uuid: 'a9', message: {} }] } });
+    expect(await lastMessageUuid(d, 's', '/p')).toBe('a9');
+    expect(await lastMessageUuid(d, 'none', '/p')).toBeNull();
   });
 });

@@ -11,7 +11,8 @@ export function statusFor(message: string): number {
   if (
     m.includes('already ended') ||
     m.includes('is parked on this session') ||
-    m.includes('cannot be deleted')
+    m.includes('cannot be deleted') ||
+    m.includes('still running')
   ) return 409;
   if (m.includes('is required') || m.includes('must be')) return 400;
   return 500;

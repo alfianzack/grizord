@@ -1,4 +1,4 @@
-import { openSync, readSync, closeSync } from 'node:fs';
+import { openSync, readSync, closeSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Database } from 'better-sqlite3';
@@ -54,7 +54,8 @@ export async function listEarlierChats(
 ): Promise<EarlierChat[]> {
   const infos = await deps.listSessions({ dir: cwd });
   const gridIdOf = db.prepare(
-    'SELECT id FROM session WHERE sdk_session_id = ? ORDER BY started_at DESC LIMIT 1',
+    // Only chat-view sessions: a saved agent's run is never taken over by chat view.
+    "SELECT id FROM session WHERE sdk_session_id = ? AND agent_id = 'grid-agent-chat' ORDER BY started_at DESC LIMIT 1",
   );
   return [...infos]
     .sort((a, b) => b.lastModified - a.lastModified)
@@ -81,9 +82,12 @@ function userText(message: unknown): string | null {
 
 /** An earlier session's messages as Grid Agent events, so one transcript component draws both. */
 export async function earlierHistory(
-  deps: EarlierDeps, sdkSessionId: string, cwd: string,
+  deps: EarlierDeps, sdkSessionId: string, cwd: string, upToUuid?: string | null,
 ): Promise<GridAgentEvent[]> {
-  const messages = await deps.getSessionMessages(sdkSessionId, { dir: cwd });
+  const all = await deps.getSessionMessages(sdkSessionId, { dir: cwd });
+  // Turns after the resume point belong to the chat that resumed it.
+  const cut = upToUuid ? all.findIndex((m) => m.uuid === upToUuid) : -1;
+  const messages = cut >= 0 ? all.slice(0, cut + 1) : all;
   const out: GridAgentEvent[] = [];
   const push = (type: GridAgentEvent['type'], payload: Record<string, unknown>) => {
     out.push({ seq: out.length + 1, ts: 0, type, payload });
@@ -101,4 +105,29 @@ export async function earlierHistory(
     }
   }
   return out;
+}
+
+/** The id of a session's last message, recorded when a chat resumes it. */
+export async function lastMessageUuid(
+  deps: EarlierDeps, sdkSessionId: string, cwd: string,
+): Promise<string | null> {
+  const messages = await deps.getSessionMessages(sdkSessionId, { dir: cwd });
+  return messages.at(-1)?.uuid ?? null;
+}
+
+/**
+ * Whether Claude Code's workspace-trust question was accepted for a folder, as
+ * recorded in ~/.claude.json (keys use forward slashes). Unreadable means no.
+ */
+export function readProjectTrusted(cwd: string, configPath = join(homedir(), '.claude.json')): boolean {
+  try {
+    const projects = (JSON.parse(readFileSync(configPath, 'utf8')) as {
+      projects?: Record<string, { hasTrustDialogAccepted?: boolean }>;
+    }).projects ?? {};
+    const want = cwd.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    return Object.entries(projects).some(([path, p]) =>
+      path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === want && p.hasTrustDialogAccepted === true);
+  } catch {
+    return false;
+  }
 }

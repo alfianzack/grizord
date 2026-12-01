@@ -130,8 +130,9 @@ describe('chat sessions', () => {
     })).toThrow(/only one of/);
   });
 
-  it('continuing a chat whose parent never got an sdk id starts fresh and keeps the parent link', () => {
+  it('continuing a chat whose parent never got an sdk id starts fresh and keeps the parent link', async () => {
     const parent = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'a', cwd: '/p' });
+    await sup.get(parent.id)!.stop();
     const child = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'b', cwd: '/p', resumeOf: parent.id });
     expect(instances[1].options).not.toHaveProperty('resume');
     expect(child.parentSessionId).toBe(parent.id);
@@ -142,16 +143,53 @@ describe('chat sessions', () => {
     expect(() => sup.start({ agentId, prompt: 'b', resumeOf: parent.id })).toThrow(/no sdk session id/);
   });
 
-  it('chainOf walks parents root-first', () => {
+  it('resumes from the nearest ancestor that has an sdk id, not just the parent', async () => {
     const a = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'a', cwd: '/p' });
     patchSession(db, a.id, { sdkSessionId: 'sdk-a' });
+    await sup.get(a.id)!.stop();
     const b = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'b', cwd: '/p', resumeOf: a.id });
+    patchSession(db, b.id, { sdkSessionId: null as unknown as string });
+    await sup.get(b.id)!.stop();
+    sup.start({ agentId: CHAT_AGENT_ID, prompt: 'c', cwd: '/p', resumeOf: b.id });
+    expect(instances[2].options.resume).toBe('sdk-a');
+  });
+
+  it('falls back to the earlier session the first session of the chat resumed', async () => {
+    const a = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'a', cwd: '/p', resumeSdkSessionId: 'ext-7' });
+    await sup.get(a.id)!.stop();
+    sup.start({ agentId: CHAT_AGENT_ID, prompt: 'b', cwd: '/p', resumeOf: a.id });
+    expect(instances[1].options.resume).toBe('ext-7');
+  });
+
+  it('refuses to resume a Claude Code session another live session is writing', () => {
+    const a = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'a', cwd: '/p', resumeSdkSessionId: 'ext-1' });
+    patchSession(db, a.id, { sdkSessionId: 'ext-1' });
+    expect(() => sup.start({ agentId: CHAT_AGENT_ID, prompt: 'b', cwd: '/p', resumeSdkSessionId: 'ext-1' }))
+      .toThrow(/still running/);
+    expect(() => sup.start({ agentId: CHAT_AGENT_ID, prompt: 'b', cwd: '/p', resumeOf: a.id }))
+      .toThrow(/still running/);
+  });
+
+  it('records where in the earlier session the chat picked up', () => {
+    const a = sup.start({
+      agentId: CHAT_AGENT_ID, prompt: 'a', cwd: '/p', resumeSdkSessionId: 'ext-2', resumeSdkUpTo: 'uuid-9',
+    });
+    expect(chatHistory(db, a.id)[0]).toMatchObject({ resumedFromSdk: 'ext-2', resumedUpTo: 'uuid-9' });
+  });
+
+  it('chainOf walks parents root-first', async () => {
+    const a = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'a', cwd: '/p' });
+    patchSession(db, a.id, { sdkSessionId: 'sdk-a' });
+    await sup.get(a.id)!.stop();
+    const b = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'b', cwd: '/p', resumeOf: a.id });
+    await sup.get(b.id)!.stop();
     const c = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'c', cwd: '/p', resumeOf: b.id });
     expect(chainOf(db, c.id).map((x) => x.id)).toEqual([a.id, b.id, c.id]);
   });
 
-  it('chatHistory returns one segment per session with its events and resumedFromSdk', () => {
+  it('chatHistory returns one segment per session with its events and resumedFromSdk', async () => {
     const a = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'a', cwd: '/p', resumeSdkSessionId: 'ext-9' });
+    await sup.get(a.id)!.stop();
     const b = sup.start({ agentId: CHAT_AGENT_ID, prompt: 'b', cwd: '/p', resumeOf: a.id });
     const segs = chatHistory(db, b.id);
     expect(segs.map((x) => x.session.id)).toEqual([a.id, b.id]);

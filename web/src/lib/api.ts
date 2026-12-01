@@ -109,8 +109,13 @@ export const api = {
   listEarlierChats: (projectId: string) =>
     call<EarlierChat[]>('listEarlierChats', [projectId], desktopOnly),
 
-  earlierHistory: (projectId: string, sdkSessionId: string) =>
-    call<GridAgentEvent[]>('earlierHistory', [projectId, sdkSessionId], desktopOnly),
+  /** upToUuid: draw only up to where this chat resumed it (later turns are the chat's own). */
+  earlierHistory: (projectId: string, sdkSessionId: string, upToUuid?: string | null) =>
+    call<GridAgentEvent[]>(
+      'earlierHistory',
+      upToUuid ? [projectId, sdkSessionId, upToUuid] : [projectId, sdkSessionId],
+      desktopOnly,
+    ),
 
   answerQuestion: (id: string, requestId: string, answers: Record<string, string>) =>
     call<void>('answerQuestion', [id, requestId, answers], () =>

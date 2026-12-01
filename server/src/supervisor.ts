@@ -7,6 +7,7 @@ import { LiveSession } from './live-session.ts';
 import type { Bus } from './bus.ts';
 import type { QueryFn } from './sdk.ts';
 import { isChatAgent } from './chat-agent.ts';
+import { chainOf, chatHistory } from './chat-history.ts';
 
 export interface StartInput {
   agentId: string;
@@ -19,6 +20,8 @@ export interface StartInput {
    * Agent session (a terminal or VS Code chat). Excludes resumeOf and forkOf.
    */
   resumeSdkSessionId?: string;
+  /** The last message of that session at the moment it was resumed; see ChatSegment.resumedUpTo. */
+  resumeSdkUpTo?: string;
 }
 
 export class Supervisor {
@@ -27,10 +30,36 @@ export class Supervisor {
   private bus: Bus;
   private queryFn: QueryFn;
 
-  constructor(db: Database, bus: Bus, queryFn: QueryFn) {
+  #projectTrusted: ((cwd: string) => boolean) | undefined;
+
+  constructor(db: Database, bus: Bus, queryFn: QueryFn, projectTrusted?: (cwd: string) => boolean) {
     this.db = db;
     this.bus = bus;
     this.queryFn = queryFn;
+    this.#projectTrusted = projectTrusted;
+  }
+
+  /** The Claude Code session to resume when continuing a chat from this parent. */
+  #resumeTargetOf(parentId: string): string | undefined {
+    const chain = chainOf(this.db, parentId);
+    // The nearest session that got as far as the SDK's hello. One that died
+    // before it has nothing to resume, but an older one does: skipping it keeps
+    // the conversation instead of starting Claude over with no memory of it.
+    for (let i = chain.length - 1; i >= 0; i--) {
+      if (chain[i].sdkSessionId) return chain[i].sdkSessionId!;
+    }
+    return chatHistory(this.db, chain[0].id)[0]?.resumedFromSdk ?? undefined;
+  }
+
+  /** Refuses a second writer on a Claude Code session a live session already holds. */
+  #assertNotLive(sdkSessionId: string | undefined, parentId: string | null): void {
+    for (const [id, live] of this.#live) {
+      if (live.ended) continue;
+      const row = getSession(this.db, id);
+      if (id === parentId || (sdkSessionId && row?.sdkSessionId === sdkSessionId)) {
+        throw new Error('that chat is still running; send to it instead of starting another');
+      }
+    }
   }
 
   get(id: string): LiveSession | undefined {
@@ -56,13 +85,15 @@ export class Supervisor {
       if (!parent) throw new Error(`Unknown parent session: ${parentId}`);
       if (parent.sdkSessionId) {
         resume = parent.sdkSessionId;
-      } else if (!(isChatAgent(agent) && input.resumeOf)) {
+      } else if (isChatAgent(agent) && input.resumeOf) {
+        // Died before the SDK said hello: resume the nearest earlier session in
+        // the chain, or start fresh if there is none, still linked to the parent.
+        resume = this.#resumeTargetOf(parentId);
+      } else {
         throw new Error(`Parent session ${parentId} has no sdk session id to resume from`);
       }
-      // A chat whose last session died before the SDK said hello has nothing to
-      // resume; the chat goes on as a fresh session, still linked to its parent
-      // so the sidebar keeps it as one conversation.
     }
+    if (isChatAgent(agent)) this.#assertNotLive(resume, input.resumeOf ?? null);
 
     const row = createSession(this.db, {
       agentId: agent.id,
@@ -82,6 +113,7 @@ export class Supervisor {
       cwd: row.cwd,
       resume,
       fork: Boolean(input.forkOf),
+      projectTrusted: this.#projectTrusted,
       // Without this the map grows for the process lifetime, pinning every
       // LiveSession ever started, and get() keeps returning ended sessions.
       onFinish: (id) => { this.#live.delete(id); },
@@ -92,6 +124,7 @@ export class Supervisor {
       // earlier session's messages before this one's.
       appendEvent(this.db, row.id, 'state', {
         subtype: 'resumed_from', sdkSessionId: input.resumeSdkSessionId,
+        upToUuid: input.resumeSdkUpTo ?? null,
       });
     }
     live.start();

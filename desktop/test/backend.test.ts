@@ -118,22 +118,58 @@ describe('Backend sessions', () => {
 });
 
 describe('Backend chat sessions', () => {
-  it('starts a chat session on the built-in agent in the given folder', () => {
-    const s = backend.startChatSession({ cwd: '/proj/x', prompt: 'hello' });
+  it('starts a chat session on the built-in agent in the given folder', async () => {
+    const s = await backend.startChatSession({ cwd: '/proj/x', prompt: 'hello' });
     expect(s.agentId).toBe('grid-agent-chat');
     expect(s.cwd).toBe('/proj/x');
-    expect(instances[0].options.settingSources).toEqual(['user', 'project', 'local']);
+    // A folder Claude Code never trusted: no committed project settings.
+    expect(instances[0].options.settingSources).toEqual(['user', 'local']);
   });
 
-  it('refuses an empty prompt', () => {
-    expect(() => backend.startChatSession({ cwd: '/proj/x', prompt: '  ' })).toThrow(/prompt is required/);
+  it('loads project settings for a folder trusted in Claude Code', async () => {
+    const fake = makeFakeQueryFn();
+    const b2 = new Backend(':memory:', fake.queryFn, undefined, (cwd) => cwd === '/trusted');
+    await b2.startChatSession({ cwd: '/trusted', prompt: 'hi' });
+    expect(fake.instances[0].options.settingSources).toEqual(['user', 'project', 'local']);
+    await b2.dispose();
+  });
+
+  it('refuses an empty prompt', async () => {
+    await expect(backend.startChatSession({ cwd: '/proj/x', prompt: '  ' })).rejects.toThrow(/prompt is required/);
   });
 
   it('continues a chat and returns its history as one chain', async () => {
-    const a = backend.startChatSession({ cwd: '/proj/x', prompt: 'one' });
+    const a = await backend.startChatSession({ cwd: '/proj/x', prompt: 'one' });
     await backend.stop(a.id);
-    const b = backend.startChatSession({ cwd: '/proj/x', prompt: 'two', parentSessionId: a.id });
+    const b = await backend.startChatSession({ cwd: '/proj/x', prompt: 'two', parentSessionId: a.id });
     expect(backend.chatHistory(b.id).map((seg) => seg.session.id)).toEqual([a.id, b.id]);
+  });
+
+  it("refuses to continue a saved agent's session in chat view", async () => {
+    const agent = backend.createAgent(agentInput);
+    const s = backend.startSession({ agentId: agent.id, prompt: 'go', cwd: '/proj/x' });
+    await backend.stop(s.id);
+    await expect(backend.startChatSession({ cwd: '/proj/x', prompt: 'more', parentSessionId: s.id }))
+      .rejects.toThrow(/not a chat/);
+  });
+
+  it('refuses a parent from another folder', async () => {
+    const a = await backend.startChatSession({ cwd: '/proj/other', prompt: 'one' });
+    await backend.stop(a.id);
+    await expect(backend.startChatSession({ cwd: '/proj/x', prompt: 'two', parentSessionId: a.id }))
+      .rejects.toThrow(/not a chat/);
+  });
+
+  it('records the resume point when continuing an earlier session', async () => {
+    const fake = makeFakeQueryFn();
+    const b = new Backend(':memory:', fake.queryFn, {
+      listSessions: (async () => []) as never,
+      getSessionMessages: (async () => [{ type: 'user', uuid: 'first', message: {} }, { type: 'assistant', uuid: 'last', message: {} }]) as never,
+      readHead: () => null,
+    });
+    const s = await b.startChatSession({ cwd: '/proj/x', prompt: 'go on', resumeSdkSessionId: 'ext' });
+    expect(b.chatHistory(s.id)[0]).toMatchObject({ resumedFromSdk: 'ext', resumedUpTo: 'last' });
+    await b.dispose();
   });
 });
 
@@ -162,8 +198,7 @@ describe('Backend controls', () => {
   });
 
   it('passes allow-always through to the parked call', async () => {
-    const a = backend.createAgent(agentInput);
-    const s = backend.startSession({ agentId: a.id, prompt: 'go' });
+    const s = await backend.startChatSession({ cwd: '/proj/x', prompt: 'go' });
     await tick();
     const fn = instances[0].options.canUseTool as (
       t: string, i: Record<string, unknown>, o: { signal: AbortSignal; suggestions?: unknown[] },

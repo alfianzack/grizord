@@ -29,6 +29,7 @@ export function chatHistory(db: Database, sessionId: string): ChatSegment[] {
       session,
       events,
       resumedFromSdk: from ? String(from.payload.sdkSessionId) : null,
+      resumedUpTo: from && typeof from.payload.upToUuid === 'string' ? from.payload.upToUuid : null,
     };
   });
 }

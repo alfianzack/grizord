@@ -49,7 +49,7 @@ describe('LiveSession options', () => {
     expect(instances[0].options.settingSources).toEqual([]);
   });
 
-  function startChatAgent(): FakeQuery {
+  function startChatAgent(trusted = true): FakeQuery {
     const chatAgent = ensureChatAgent(db);
     const id = createSession(db, {
       agentId: chatAgent.id, prompt: 'hi', cwd: '/proj', parentSessionId: null, origin: 'new',
@@ -57,12 +57,17 @@ describe('LiveSession options', () => {
     const fake = makeFakeQueryFn();
     new LiveSession({
       db, bus, queryFn: fake.queryFn, sessionId: id, agent: chatAgent, prompt: 'hi', cwd: '/proj',
+      projectTrusted: () => trusted,
     }).start();
     return fake.instances[0];
   }
 
   it('the chat agent loads user, project and local settings', () => {
     expect(startChatAgent().options.settingSources).toEqual(['user', 'project', 'local']);
+  });
+
+  it('a folder never trusted in Claude Code does not get its committed project settings', () => {
+    expect(startChatAgent(false).options.settingSources).toEqual(['user', 'local']);
   });
 
   it('the chat agent never sets allowedTools either', () => {

@@ -182,6 +182,7 @@ function registerIpc() {
       case 'earlierHistory':
         return b.earlierHistory(
           args[1] as string, workspace.projectCwd({ db: b.db }, args[0] as string),
+          (args[2] as string | null | undefined) ?? null,
         );
       case 'answerQuestion':
         return b.answerQuestion(args[0] as string, args[1] as string, args[2] as never);

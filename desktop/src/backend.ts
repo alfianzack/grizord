@@ -24,7 +24,7 @@ import { realQuery } from '../../server/src/sdk.ts';
 import { ensureChatAgent, CHAT_AGENT_ID } from '../../server/src/chat-agent.ts';
 import { chatHistory } from '../../server/src/chat-history.ts';
 import {
-  listEarlierChats, earlierHistory, realEarlierDeps, type EarlierDeps,
+  listEarlierChats, earlierHistory, lastMessageUuid, readProjectTrusted, realEarlierDeps, type EarlierDeps,
 } from '../../server/src/earlier.ts';
 import type { QueryFn } from '../../server/src/sdk.ts';
 
@@ -41,12 +41,17 @@ export class Backend {
    * that touches the Agent SDK, so these behaviours can be tested without
    * spawning a real agent or reading ~/.claude.
    */
-  constructor(dbPath: string, queryFn: QueryFn = realQuery, earlier: EarlierDeps = realEarlierDeps) {
+  constructor(
+    dbPath: string,
+    queryFn: QueryFn = realQuery,
+    earlier: EarlierDeps = realEarlierDeps,
+    projectTrusted: (cwd: string) => boolean = readProjectTrusted,
+  ) {
     this.#earlier = earlier;
     this.db = openDb(dbPath);
     ensureChatAgent(this.db);
     this.bus = new Bus();
-    this.supervisor = new Supervisor(this.db, this.bus, queryFn);
+    this.supervisor = new Supervisor(this.db, this.bus, queryFn, projectTrusted);
   }
 
   /** Sessions left live by a previous run belong to a process that is gone. */
@@ -104,17 +109,32 @@ export class Backend {
    * continuing an earlier Claude Code session (resumeSdkSessionId). The cwd
    * comes from main's project lookup, never from the renderer.
    */
-  startChatSession(input: {
+  async startChatSession(input: {
     cwd: string; prompt: string; parentSessionId?: string; resumeSdkSessionId?: string;
-  }): Session {
+  }): Promise<Session> {
     if (!input?.cwd) throw new Error('cwd is required');
     if (!input.prompt?.trim()) throw new Error('prompt is required');
+    if (input.parentSessionId) {
+      // Only a chat-view chat of this same project can be continued here: a
+      // saved agent's session would lose its own settings and gain the
+      // project's, and another folder's would run somewhere unexpected.
+      const parent = getSession(this.db, input.parentSessionId);
+      if (!parent || parent.agentId !== CHAT_AGENT_ID || parent.cwd !== input.cwd) {
+        throw new Error('that session is not a chat of this project');
+      }
+    }
+    // Resuming keeps the same Claude Code session, so note where it stood:
+    // history is drawn up to there and the rest comes from this chat's events.
+    const upTo = input.resumeSdkSessionId
+      ? await lastMessageUuid(this.#earlier, input.resumeSdkSessionId, input.cwd).catch(() => null)
+      : null;
     return this.supervisor.start({
       agentId: CHAT_AGENT_ID,
       prompt: input.prompt,
       cwd: input.cwd,
       resumeOf: input.parentSessionId,
       resumeSdkSessionId: input.resumeSdkSessionId,
+      resumeSdkUpTo: upTo ?? undefined,
     });
   }
 
@@ -127,9 +147,9 @@ export class Backend {
     return listEarlierChats(this.db, this.#earlier, cwd);
   }
 
-  earlierHistory(sdkSessionId: string, cwd: string): Promise<GridAgentEvent[]> {
+  earlierHistory(sdkSessionId: string, cwd: string, upToUuid?: string | null): Promise<GridAgentEvent[]> {
     if (!sdkSessionId) throw new Error('sdkSessionId is required');
-    return earlierHistory(this.#earlier, sdkSessionId, cwd);
+    return earlierHistory(this.#earlier, sdkSessionId, cwd, upToUuid);
   }
 
   // ---- controls -----------------------------------------------------------

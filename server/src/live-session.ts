@@ -22,6 +22,13 @@ export interface LiveSessionDeps {
   resume?: string;
   fork?: boolean;
   /**
+   * Whether Claude Code's own workspace-trust question was accepted for this
+   * folder. Only then does the chat agent load the folder's committed
+   * .claude/settings.json; the terminal asks before honouring it, and an SDK
+   * session shows no such question. Absent means not trusted.
+   */
+  projectTrusted?: (cwd: string) => boolean;
+  /**
    * Called once when the session reaches a terminal state, so the Supervisor
    * can drop its reference. Injected rather than imported to keep the
    * dependency pointing one way.
@@ -96,7 +103,11 @@ export class LiveSession {
       // terminal CLI, so it loads the user's and project's settings — CLAUDE.md, and the allow
       // rules the operator already wrote (2026-12-01 spec, option c). Anything those rules do not
       // cover still reaches canUseTool. Do not widen this to saved agents.
-      settingSources: isChatAgent(agent) ? ['user', 'project', 'local'] : [],
+      // A cloned repo's committed settings are only honoured once the folder has been
+      // trusted in Claude Code, as the terminal would.
+      settingSources: !isChatAgent(agent)
+        ? []
+        : this.#deps.projectTrusted?.(cwd) ? ['user', 'project', 'local'] : ['user', 'local'],
       permissionMode: agent.permissionMode,
       disallowedTools: agent.disallowedTools,
       includePartialMessages: true,
@@ -142,7 +153,8 @@ export class LiveSession {
         ? ((next.input.questions as Question[] | undefined) ?? [])
         : null,
       since: next.since,
-      canAlwaysAllow: next.suggestions.length > 0,
+      canAlwaysAllow: this.#alwaysOf(next).updates.length > 0,
+      alwaysLabel: this.#alwaysOf(next).label,
     };
   }
 
@@ -191,6 +203,24 @@ export class LiveSession {
     return true;
   }
 
+  /**
+   * What "Allow always" would hand back to the SDK. Saved agents never get it:
+   * a rule saved there would loosen a strictly gated agent and leak into the
+   * project's settings. With a rule on offer, the session-wide "accept every
+   * edit" mode the SDK also suggests is left out — the button saves the rule,
+   * nothing more. Offered alone, that mode is what the button does, and it says so.
+   */
+  #alwaysOf(park: Park): { updates: unknown[]; label: PendingRequest['alwaysLabel'] } {
+    if (!isChatAgent(this.#deps.agent)) return { updates: [], label: null };
+    const isMode = (u: unknown) => (u as { type?: unknown })?.type === 'setMode';
+    const rules = park.suggestions.filter((u) => !isMode(u));
+    if (rules.length > 0) return { updates: rules, label: 'Allow always' };
+    const edits = park.suggestions.filter((u) => (u as { mode?: unknown }).mode === 'acceptEdits');
+    return edits.length > 0
+      ? { updates: edits, label: 'Allow all edits this session' }
+      : { updates: [], label: null };
+  }
+
   /** False when no permission is parked under that id (unknown or already settled). */
   resolvePermission(
     requestId: string,
@@ -208,7 +238,8 @@ export class LiveSession {
     // not change, so #syncParkState early-returns and publishes nothing.
     // settle() is synchronous and resolve() only schedules a microtask, so the
     // durable event order is unaffected.
-    const keep = always && decision === 'allow' && park.suggestions.length > 0;
+    const offer = this.#alwaysOf(park);
+    const keep = always && decision === 'allow' && offer.updates.length > 0;
     park.settle(
       decision === 'allow'
         ? {
@@ -216,7 +247,7 @@ export class LiveSession {
           updatedInput: park.input,
           // The SDK writes these rules where it suggested (normally the project's
           // .claude/settings.local.json), exactly as the CLI's "don't ask again" does.
-          ...(keep ? { updatedPermissions: park.suggestions } : {}),
+          ...(keep ? { updatedPermissions: offer.updates } : {}),
         }
         : { behavior: 'deny', message },
     );

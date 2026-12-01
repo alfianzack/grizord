@@ -7,6 +7,7 @@ import { listEvents } from '../src/db/events.ts';
 import { Bus } from '../src/bus.ts';
 import { LiveSession } from '../src/live-session.ts';
 import { makeFakeQueryFn, type FakeQuery } from './fake-query.ts';
+import { ensureChatAgent } from '../src/chat-agent.ts';
 import type { Agent, NewAgent, PendingRequest } from '@grid-agent/shared';
 
 type CanUseTool = (
@@ -344,40 +345,75 @@ describe('AskUserQuestion', () => {
 });
 
 describe('allow always', () => {
-  const suggestions = [{
+  const rule = {
     type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test' }],
     behavior: 'allow', destination: 'localSettings',
-  }];
-  function parkWith(sugg: unknown[] | undefined): Promise<Record<string, unknown>> {
-    const fn = instances[0].options.canUseTool as CanUseTool;
-    return fn('Bash', { command: 'npm test' }, { signal: new AbortController().signal, suggestions: sugg });
+  };
+  const dirs = { type: 'addDirectories', directories: ['/proj'], destination: 'session' };
+  const editsMode = { type: 'setMode', mode: 'acceptEdits', destination: 'session' };
+
+  /** A chat-agent session: only chat view offers Allow always. */
+  function chatLive(): { live: LiveSession; q: FakeQuery } {
+    const chatAgent = ensureChatAgent(db);
+    const id = createSession(db, {
+      agentId: chatAgent.id, prompt: 'p', cwd: '/proj', parentSessionId: null, origin: 'new',
+    }).id;
+    const fake = makeFakeQueryFn();
+    const l = new LiveSession({ db, bus, queryFn: fake.queryFn, sessionId: id, agent: chatAgent, prompt: 'p', cwd: '/proj' });
+    l.start();
+    return { live: l, q: fake.instances[0] };
+  }
+  function parkOn(q: FakeQuery, tool: string, sugg: unknown[] | undefined): Promise<Record<string, unknown>> {
+    const fn = q.options.canUseTool as CanUseTool;
+    return fn(tool, { command: 'npm test' }, { signal: new AbortController().signal, suggestions: sugg });
   }
 
-  it("allow always passes the SDK's suggestions back as updatedPermissions", async () => {
-    const pending = parkWith(suggestions);
+  it('passes the rule suggestions back, without switching the session to accept every edit', async () => {
+    const { live: l, q } = chatLive();
+    const pending = parkOn(q, 'Bash', [rule, dirs, editsMode]);
     await tick();
-    const req = live.pendingRequest!;
+    const req = l.pendingRequest!;
     expect(req.canAlwaysAllow).toBe(true);
-    expect(live.resolvePermission(req.requestId, 'allow', undefined, true)).toBe(true);
+    expect(req.alwaysLabel).toBe('Allow always');
+    expect(l.resolvePermission(req.requestId, 'allow', undefined, true)).toBe(true);
     await expect(pending).resolves.toEqual({
-      behavior: 'allow', updatedInput: { command: 'npm test' }, updatedPermissions: suggestions,
+      behavior: 'allow', updatedInput: { command: 'npm test' }, updatedPermissions: [rule, dirs],
     });
-    const resolved = listEvents(db, sessionId, 0).find((e) => e.type === 'permission_resolved')!;
-    expect(resolved.payload.always).toBe(true);
+  });
+
+  it('labels an edits-only suggestion for what it does: every edit for this session', async () => {
+    const { live: l, q } = chatLive();
+    const pending = parkOn(q, 'Write', [editsMode]);
+    await tick();
+    expect(l.pendingRequest!.alwaysLabel).toBe('Allow all edits this session');
+    l.resolvePermission(l.pendingRequest!.requestId, 'allow', undefined, true);
+    await expect(pending).resolves.toMatchObject({ updatedPermissions: [editsMode] });
   });
 
   it('plain allow sends no updatedPermissions', async () => {
-    const pending = parkWith(suggestions);
+    const { live: l, q } = chatLive();
+    const pending = parkOn(q, 'Bash', [rule]);
     await tick();
-    live.resolvePermission(live.pendingRequest!.requestId, 'allow');
-    const result = await pending;
-    expect(result).not.toHaveProperty('updatedPermissions');
+    l.resolvePermission(l.pendingRequest!.requestId, 'allow');
+    expect(await pending).not.toHaveProperty('updatedPermissions');
+  });
+
+  it('is never offered on a saved agent, and always is ignored there', async () => {
+    const fn = instances[0].options.canUseTool as CanUseTool;
+    const pending = fn('Bash', { command: 'npm test' }, { signal: new AbortController().signal, suggestions: [rule] });
+    await tick();
+    const req = live.pendingRequest!;
+    expect(req.canAlwaysAllow).toBe(false);
+    expect(req.alwaysLabel).toBeNull();
+    live.resolvePermission(req.requestId, 'allow', undefined, true);
+    expect(await pending).not.toHaveProperty('updatedPermissions');
   });
 
   it('canAlwaysAllow is false when the SDK offered no suggestions', async () => {
-    void parkWith(undefined);
+    const { live: l, q } = chatLive();
+    void parkOn(q, 'Bash', undefined);
     await tick();
-    expect(live.pendingRequest!.canAlwaysAllow).toBe(false);
+    expect(l.pendingRequest!.canAlwaysAllow).toBe(false);
   });
 });
 

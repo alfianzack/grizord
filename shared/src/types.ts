@@ -81,6 +81,12 @@ export interface ChatSegment {
   events: GridAgentEvent[];
   /** Set when this session resumed an earlier Claude Code session not started here. */
   resumedFromSdk: string | null;
+  /**
+   * The last message of that earlier session when it was resumed. Resuming keeps
+   * the same Claude Code session, so later turns land in the same file; history
+   * is drawn up to here and the rest comes from this chat's own events.
+   */
+  resumedUpTo: string | null;
 }
 
 /** Where an earlier Claude Code session was started; null when unknown or chat view. */
@@ -122,8 +128,10 @@ export interface PendingRequest {
   input: Record<string, unknown>;
   questions: Question[] | null;
   since: number;
-  /** True when the SDK offered rules that would stop it asking again ("Allow always"). */
+  /** True when the SDK offered rules that would stop it asking again ("Allow always"). Chat view only. */
   canAlwaysAllow: boolean;
+  /** What that button should say: the rule it saves, or that it allows every edit this session. */
+  alwaysLabel: 'Allow always' | 'Allow all edits this session' | null;
 }
 
 export interface SessionSummary {

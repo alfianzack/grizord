@@ -50,3 +50,15 @@ article {
   background-color: var(--color-panel);
 }
 
+
+/* Code highlighting in chat replies (rehype-highlight's hljs classes). Built
+   from the theme's own colours so every theme, light or dark, stays readable. */
+.md-code .hljs-keyword, .md-code .hljs-selector-tag, .md-code .hljs-built_in,
+.md-code .hljs-type { color: var(--color-accent); }
+.md-code .hljs-string, .md-code .hljs-attr, .md-code .hljs-template-variable,
+.md-code .hljs-addition { color: var(--color-run); }
+.md-code .hljs-number, .md-code .hljs-literal, .md-code .hljs-symbol,
+.md-code .hljs-variable { color: var(--color-wait); }
+.md-code .hljs-comment, .md-code .hljs-quote, .md-code .hljs-meta { color: var(--color-muted); font-style: italic; }
+.md-code .hljs-title, .md-code .hljs-section, .md-code .hljs-name { color: var(--color-text); font-weight: 600; }
+.md-code .hljs-deletion { color: var(--color-err); }

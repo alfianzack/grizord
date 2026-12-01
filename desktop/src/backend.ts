@@ -9,7 +9,7 @@
  */
 import type { Database } from 'better-sqlite3';
 import type {
-  Agent, ChatSegment, NewAgent, GridAgentEvent, Session, SessionSummary,
+  Agent, ChatSegment, EarlierChat, NewAgent, GridAgentEvent, Session, SessionSummary,
 } from '@grid-agent/shared';
 import { openDb } from '../../server/src/db/index.ts';
 import {
@@ -23,6 +23,9 @@ import { Bus } from '../../server/src/bus.ts';
 import { realQuery } from '../../server/src/sdk.ts';
 import { ensureChatAgent, CHAT_AGENT_ID } from '../../server/src/chat-agent.ts';
 import { chatHistory } from '../../server/src/chat-history.ts';
+import {
+  listEarlierChats, earlierHistory, realEarlierDeps, type EarlierDeps,
+} from '../../server/src/earlier.ts';
 import type { QueryFn } from '../../server/src/sdk.ts';
 
 const ALLOWED_MODES = ['default', 'plan'];
@@ -31,12 +34,15 @@ export class Backend {
   readonly db: Database;
   readonly bus: Bus;
   readonly supervisor: Supervisor;
+  readonly #earlier: EarlierDeps;
 
   /**
-   * queryFn is injected, like everywhere else that touches the Agent SDK, so
-   * these behaviours can be tested without spawning a real agent.
+   * queryFn and the earlier-session readers are injected, like everywhere else
+   * that touches the Agent SDK, so these behaviours can be tested without
+   * spawning a real agent or reading ~/.claude.
    */
-  constructor(dbPath: string, queryFn: QueryFn = realQuery) {
+  constructor(dbPath: string, queryFn: QueryFn = realQuery, earlier: EarlierDeps = realEarlierDeps) {
+    this.#earlier = earlier;
     this.db = openDb(dbPath);
     ensureChatAgent(this.db);
     this.bus = new Bus();
@@ -115,6 +121,15 @@ export class Backend {
   chatHistory(sessionId: string): ChatSegment[] {
     if (!getSession(this.db, sessionId)) throw new Error('not found');
     return chatHistory(this.db, sessionId);
+  }
+
+  listEarlierChats(cwd: string): Promise<EarlierChat[]> {
+    return listEarlierChats(this.db, this.#earlier, cwd);
+  }
+
+  earlierHistory(sdkSessionId: string, cwd: string): Promise<GridAgentEvent[]> {
+    if (!sdkSessionId) throw new Error('sdkSessionId is required');
+    return earlierHistory(this.#earlier, sdkSessionId, cwd);
   }
 
   // ---- controls -----------------------------------------------------------

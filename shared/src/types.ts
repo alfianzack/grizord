@@ -83,6 +83,20 @@ export interface ChatSegment {
   resumedFromSdk: string | null;
 }
 
+/** Where an earlier Claude Code session was started; null when unknown or chat view. */
+export type EarlierSource = 'terminal' | 'vscode' | null;
+
+/** A Claude Code session for a project folder, from any client. */
+export interface EarlierChat {
+  sdkSessionId: string;
+  title: string;
+  lastModified: number;
+  createdAt: number | null;
+  source: EarlierSource;
+  /** The newest Grid Agent session continuing it, when there is one. */
+  gridSessionId: string | null;
+}
+
 export interface QuestionOption {
   label: string;
   description: string;

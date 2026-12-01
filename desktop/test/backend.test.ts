@@ -137,6 +137,21 @@ describe('Backend chat sessions', () => {
   });
 });
 
+describe('Backend earlier chats', () => {
+  it('lists and reads earlier sessions for a folder through the injected readers', async () => {
+    const seen: unknown[] = [];
+    const b = new Backend(':memory:', makeFakeQueryFn().queryFn, {
+      listSessions: (async (o: unknown) => { seen.push(o); return [{ sessionId: 's', summary: 'S', lastModified: 1 }]; }) as never,
+      getSessionMessages: (async () => [{ type: 'user', message: { content: 'hey' } }]) as never,
+      readHead: () => null,
+    });
+    expect((await b.listEarlierChats('/proj')).map((c) => c.title)).toEqual(['S']);
+    expect(seen).toEqual([{ dir: '/proj' }]);
+    expect((await b.earlierHistory('s', '/proj'))[0]).toMatchObject({ type: 'user_message', payload: { text: 'hey' } });
+    await b.dispose();
+  });
+});
+
 describe('Backend controls', () => {
   it('interrupt on an ended session throws session has already ended', async () => {
     const a = backend.createAgent(agentInput);

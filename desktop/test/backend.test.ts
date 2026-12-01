@@ -118,6 +118,29 @@ describe('Backend sessions', () => {
 });
 
 describe('Backend controls', () => {
+  it('interrupt on an ended session throws session has already ended', async () => {
+    const a = backend.createAgent(agentInput);
+    const s = backend.startSession({ agentId: a.id, prompt: 'go' });
+    await tick();
+    await backend.stop(s.id);
+    await expect(backend.interrupt(s.id)).rejects.toThrow(/session has already ended/);
+  });
+
+  it('passes allow-always through to the parked call', async () => {
+    const a = backend.createAgent(agentInput);
+    const s = backend.startSession({ agentId: a.id, prompt: 'go' });
+    await tick();
+    const fn = instances[0].options.canUseTool as (
+      t: string, i: Record<string, unknown>, o: { signal: AbortSignal; suggestions?: unknown[] },
+    ) => Promise<unknown>;
+    const sugg = [{ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'localSettings' }];
+    const pending = fn('Bash', { command: 'ls' }, { signal: new AbortController().signal, suggestions: sugg });
+    await tick();
+    const requestId = backend.listSessions()[0].pendingRequest!.requestId;
+    backend.decidePermission(s.id, requestId, 'allow', undefined, true);
+    await expect(pending).resolves.toMatchObject({ updatedPermissions: sugg });
+  });
+
   it('resolves a parked permission with its requestId', async () => {
     const a = backend.createAgent(agentInput);
     const s = backend.startSession({ agentId: a.id, prompt: 'go' });

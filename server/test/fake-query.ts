@@ -11,6 +11,12 @@ export class FakeQuery implements QueryHandle {
    */
   readonly actions: string[] = [];
   interrupted = false;
+  /**
+   * stop() relies on interrupt() ending the query. In streaming-input mode the
+   * real SDK only stops the current turn and keeps reading input; tests of the
+   * turn-only interrupt set this to false to model that.
+   */
+  endOnInterrupt = true;
   #out = new PushQueue<unknown>();
   #error: Error | null = null;
 
@@ -51,9 +57,9 @@ export class FakeQuery implements QueryHandle {
     await Promise.resolve();
     this.actions.push('interrupt');
     this.interrupted = true;
-    // The real SDK's interrupt() terminates the query; mirror that so
-    // consume loops in tests don't hang waiting for more messages.
-    this.end();
+    // stop() closes the input right after interrupting, which ends the real
+    // query; mirror that so consume loops in tests don't hang.
+    if (this.endOnInterrupt) this.end();
   }
 
   [Symbol.asyncIterator](): AsyncIterator<unknown> {

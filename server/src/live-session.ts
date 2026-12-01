@@ -34,7 +34,7 @@ function userMessage(text: string): Record<string, unknown> {
 }
 
 type PermissionResult =
-  | { behavior: 'allow'; updatedInput: Record<string, unknown> }
+  | { behavior: 'allow'; updatedInput: Record<string, unknown>; updatedPermissions?: unknown[] }
   | { behavior: 'deny'; message: string };
 
 interface Park {
@@ -45,6 +45,8 @@ interface Park {
   input: Record<string, unknown>;
   /** When this park was created, so the operator sees the oldest request first. */
   since: number;
+  /** The SDK's PermissionUpdate suggestions; returned as updatedPermissions on "Allow always". */
+  suggestions: unknown[];
   /** Returns true if this call actually settled the park, false if it was already settled. */
   settle: (result: PermissionResult) => boolean;
 }
@@ -101,8 +103,8 @@ export class LiveSession {
       canUseTool: (
         toolName: string,
         input: Record<string, unknown>,
-        opts: { signal: AbortSignal },
-      ) => this.#parkPermission(toolName, input, opts.signal),
+        opts: { signal: AbortSignal; suggestions?: unknown[] },
+      ) => this.#parkPermission(toolName, input, opts.signal, opts.suggestions ?? []),
     };
     // Empty means the SDK's default model (the built-in chat agent).
     if (agent.model) options.model = agent.model;
@@ -140,6 +142,7 @@ export class LiveSession {
         ? ((next.input.questions as Question[] | undefined) ?? [])
         : null,
       since: next.since,
+      canAlwaysAllow: next.suggestions.length > 0,
     };
   }
 
@@ -172,11 +175,28 @@ export class LiveSession {
     this.#finish('done', null);
   }
 
+  /**
+   * Stops the current turn only, like Esc in the CLI: the session stays open and
+   * the next say() starts a new turn. False when the session has already ended.
+   */
+  async interrupt(): Promise<boolean> {
+    if (this.#finished) return false;
+    // Same rule as stop(): every park settled before interrupting, or the SDK
+    // waits forever on a promise nobody can reach.
+    this.#settleAll('Interrupted by operator');
+    try {
+      await this.#handle?.interrupt();
+    } catch { /* nothing running is not an error */ }
+    if (!this.#finished) this.#setState('awaiting_input');
+    return true;
+  }
+
   /** False when no permission is parked under that id (unknown or already settled). */
   resolvePermission(
     requestId: string,
     decision: 'allow' | 'deny',
     message = 'Denied by operator',
+    always = false,
   ): boolean {
     const park = this.#parks.get(requestId);
     if (!park || park.kind !== 'permission') return false;
@@ -188,13 +208,20 @@ export class LiveSession {
     // not change, so #syncParkState early-returns and publishes nothing.
     // settle() is synchronous and resolve() only schedules a microtask, so the
     // durable event order is unaffected.
+    const keep = always && decision === 'allow' && park.suggestions.length > 0;
     park.settle(
       decision === 'allow'
-        ? { behavior: 'allow', updatedInput: park.input }
+        ? {
+          behavior: 'allow',
+          updatedInput: park.input,
+          // The SDK writes these rules where it suggested (normally the project's
+          // .claude/settings.local.json), exactly as the CLI's "don't ask again" does.
+          ...(keep ? { updatedPermissions: park.suggestions } : {}),
+        }
         : { behavior: 'deny', message },
     );
     this.#record('permission_resolved', {
-      requestId, toolName: park.toolName, decision, message,
+      requestId, toolName: park.toolName, decision, message, always: keep,
     });
     this.#syncParkState();
     return true;
@@ -218,6 +245,7 @@ export class LiveSession {
     toolName: string,
     input: Record<string, unknown>,
     signal: AbortSignal,
+    suggestions: unknown[] = [],
   ): Promise<PermissionResult> {
     const kind = toolName === 'AskUserQuestion' ? 'question' : 'permission';
     const id = ulid();
@@ -229,6 +257,7 @@ export class LiveSession {
         toolName,
         input,
         since: Date.now(),
+        suggestions,
         settle: (result: PermissionResult): boolean => {
           if (settled) return false;
           settled = true;

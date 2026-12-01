@@ -103,14 +103,20 @@ export class Backend {
     await this.#live(sessionId).stop();
   }
 
+  /** Stops the current turn; the session stays open for the next message. */
+  async interrupt(sessionId: string): Promise<void> {
+    if (!(await this.#live(sessionId).interrupt())) throw new Error('session has already ended');
+  }
+
   decidePermission(
     sessionId: string, requestId: string, decision: 'allow' | 'deny', message?: string,
+    always?: boolean,
   ): void {
     if (!requestId) throw new Error('requestId is required');
     if (decision !== 'allow' && decision !== 'deny') {
       throw new Error('decision must be allow or deny');
     }
-    if (!this.#live(sessionId).resolvePermission(requestId, decision, message)) {
+    if (!this.#live(sessionId).resolvePermission(requestId, decision, message, always === true)) {
       throw new Error(`no permission request ${requestId} is parked on this session`);
     }
   }

@@ -97,6 +97,8 @@ export interface PendingRequest {
   input: Record<string, unknown>;
   questions: Question[] | null;
   since: number;
+  /** True when the SDK offered rules that would stop it asking again ("Allow always"). */
+  canAlwaysAllow: boolean;
 }
 
 export interface SessionSummary {

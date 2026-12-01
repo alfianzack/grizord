@@ -65,16 +65,23 @@ export function sessionRoutes(db: Database, supervisor: Supervisor): Hono {
   app.post('/:id/permission', async (c) => {
     const found = findLive(c.req.param('id'));
     if ('error' in found) return c.text(found.error, found.status);
-    const { requestId, decision, message } = (await c.req.json()) as {
-      requestId?: string; decision: 'allow' | 'deny'; message?: string;
+    const { requestId, decision, message, always } = (await c.req.json()) as {
+      requestId?: string; decision: 'allow' | 'deny'; message?: string; always?: boolean;
     };
     if (!requestId) return c.text('requestId is required', 400);
     if (decision !== 'allow' && decision !== 'deny') {
       return c.text('decision must be allow or deny', 400);
     }
-    if (!found.live.resolvePermission(requestId, decision, message)) {
+    if (!found.live.resolvePermission(requestId, decision, message, always === true)) {
       return c.text(`no permission request ${requestId} is parked on this session`, 409);
     }
+    return c.body(null, 204);
+  });
+
+  app.post('/:id/interrupt', async (c) => {
+    const found = findLive(c.req.param('id'));
+    if ('error' in found) return c.text(found.error, found.status);
+    if (!(await found.live.interrupt())) return c.text('session has already ended', 409);
     return c.body(null, 204);
   });
 

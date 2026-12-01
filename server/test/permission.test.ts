@@ -12,7 +12,7 @@ import type { Agent, NewAgent, PendingRequest } from '@grid-agent/shared';
 type CanUseTool = (
   toolName: string,
   input: Record<string, unknown>,
-  opts: { signal: AbortSignal },
+  opts: { signal: AbortSignal; suggestions?: unknown[] },
 ) => Promise<Record<string, unknown>>;
 
 const agentInput: NewAgent = {
@@ -340,5 +340,66 @@ describe('AskUserQuestion', () => {
       behavior: 'allow',
       updatedInput: { questions, answers: { 'Which test runner?': 'vitest' } },
     });
+  });
+});
+
+describe('allow always', () => {
+  const suggestions = [{
+    type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test' }],
+    behavior: 'allow', destination: 'localSettings',
+  }];
+  function parkWith(sugg: unknown[] | undefined): Promise<Record<string, unknown>> {
+    const fn = instances[0].options.canUseTool as CanUseTool;
+    return fn('Bash', { command: 'npm test' }, { signal: new AbortController().signal, suggestions: sugg });
+  }
+
+  it("allow always passes the SDK's suggestions back as updatedPermissions", async () => {
+    const pending = parkWith(suggestions);
+    await tick();
+    const req = live.pendingRequest!;
+    expect(req.canAlwaysAllow).toBe(true);
+    expect(live.resolvePermission(req.requestId, 'allow', undefined, true)).toBe(true);
+    await expect(pending).resolves.toEqual({
+      behavior: 'allow', updatedInput: { command: 'npm test' }, updatedPermissions: suggestions,
+    });
+    const resolved = listEvents(db, sessionId, 0).find((e) => e.type === 'permission_resolved')!;
+    expect(resolved.payload.always).toBe(true);
+  });
+
+  it('plain allow sends no updatedPermissions', async () => {
+    const pending = parkWith(suggestions);
+    await tick();
+    live.resolvePermission(live.pendingRequest!.requestId, 'allow');
+    const result = await pending;
+    expect(result).not.toHaveProperty('updatedPermissions');
+  });
+
+  it('canAlwaysAllow is false when the SDK offered no suggestions', async () => {
+    void parkWith(undefined);
+    await tick();
+    expect(live.pendingRequest!.canAlwaysAllow).toBe(false);
+  });
+});
+
+describe('interrupt', () => {
+  it('settles parks before interrupting, keeps the session open, and say still delivers', async () => {
+    instances[0].endOnInterrupt = false;
+    const pending = callCanUseTool();
+    await tick();
+    pending.then(() => instances[0].actions.push('settled'));
+    expect(await live.interrupt()).toBe(true);
+    await tick();
+    expect(instances[0].actions).toEqual(['settled', 'interrupt']);
+    await expect(pending).resolves.toMatchObject({ behavior: 'deny', message: 'Interrupted by operator' });
+    expect(live.state).toBe('awaiting_input');
+    expect(live.ended).toBe(false);
+    expect(live.say('next')).toBe(true);
+    await tick();
+    expect(instances[0].sentMessages.at(-1)).toMatchObject({ message: { content: 'next' } });
+  });
+
+  it('returns false once the session has ended', async () => {
+    await live.stop();
+    expect(await live.interrupt()).toBe(false);
   });
 });
